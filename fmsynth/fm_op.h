@@ -14,9 +14,6 @@
 extern "C" {
 #endif
 
-/* sample clock: TIM3 at 72 MHz / 2048 (see task_synthesizer) = 35156.25 Hz */
-#define FM_CLOCK_HZ       72000000u
-#define FM_CLOCK_DIV      2048u
 #define FM_OP_FULL_SCALE  2048
 #define FM_ATTEN_SILENT   (12u << 8)   /* >= this, output is 0 */
 
@@ -26,8 +23,11 @@ typedef struct {
 	uint16_t atten;   /* static attenuation (volume/total level) */
 } fm_op_t;
 
-/* phase increment for a frequency in Q8 Hz (hz * 256); valid to ~17 kHz */
-uint32_t fm_phase_inc_q8(uint32_t freq_hz_q8);
+/* Phase increment for frequency freq_hz_q8 at sample rate fs_hz_q8, both in
+ * Q8 Hz (Hz * 256). The sample rate is a runtime value supplied by the board
+ * (e.g. 32000 << 8 for the WM8960, 9000000 = 35156.25 Hz for 72 MHz / 2048
+ * PWM). Valid for freq < fs / 2. */
+uint32_t fm_phase_inc(uint32_t freq_hz_q8, uint32_t fs_hz_q8);
 
 /* sine lookup at 10-bit phase with extra attenuation -> signed amplitude */
 static inline int32_t fm_sin_atten(uint32_t phase10, uint32_t atten)

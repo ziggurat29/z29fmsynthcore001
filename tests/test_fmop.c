@@ -4,7 +4,8 @@
 #include <math.h>
 #include "fm_op.h"
 
-#define FS ((double)FM_CLOCK_HZ / FM_CLOCK_DIV)
+#define FS_Q8 9000000u	/* 35156.25 Hz: BluePill PWM rate, non-integer on purpose */
+#define FS ((double)FS_Q8 / 256.0)
 
 static int g_fail;
 #define CHECK(cond, ...) do { if (!(cond)) { g_fail = 1; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -13,7 +14,7 @@ static int g_fail;
 /* frequency from rising zero crossings (linear interpolation), 1 s render */
 static double measure_freq(double hz, int *peak_pos, int *peak_neg, double *mean)
 {
-	fm_op_t op = { 0, fm_phase_inc_q8((uint32_t)(hz * 256.0 + 0.5)), 0 };
+	fm_op_t op = { 0, fm_phase_inc((uint32_t)(hz * 256.0 + 0.5), FS_Q8), 0 };
 	int n = (int)FS, first = 1, ncross = 0, pmax = -99999, pmin = 99999;
 	double t0 = 0, t1 = 0, sum = 0, sum0 = 0, sum1 = 0;
 	int i0 = 0, i1 = 0;

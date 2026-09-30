@@ -2,15 +2,14 @@
  *
  *   render_wav OUT.wav [freq_hz=440] [seconds=1] [atten=0]
  *
- * WAV header rate is 35156 (integer); true Fs is 35156.25 -> 7 ppm pitch skew
- * on playback, inaudible.
+ * Rendered at 32 kHz (the WM8960 rate).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include "fm_op.h"
 
-#define FS_INT (FM_CLOCK_HZ / FM_CLOCK_DIV)
+#define FS_INT 32000u
 
 static void put16(FILE *f, uint16_t v) { fputc(v & 0xFF, f); fputc(v >> 8, f); }
 static void put32(FILE *f, uint32_t v) { put16(f, (uint16_t)v); put16(f, (uint16_t)(v >> 16)); }
@@ -25,8 +24,8 @@ int main(int argc, char **argv)
 	double secs = argc > 3 ? atof(argv[3]) : 1.0;
 	unsigned atten = argc > 4 ? (unsigned)atoi(argv[4]) : 0u;
 
-	uint32_t n = (uint32_t)(secs * FM_CLOCK_HZ / FM_CLOCK_DIV + 0.5);
-	fm_op_t op = { 0, fm_phase_inc_q8((uint32_t)(freq * 256.0 + 0.5)), (uint16_t)atten };
+	uint32_t n = (uint32_t)(secs * FS_INT + 0.5);
+	fm_op_t op = { 0, fm_phase_inc((uint32_t)(freq * 256.0 + 0.5), FS_INT << 8), (uint16_t)atten };
 
 	FILE *f = fopen(argv[1], "wb");
 	if (!f) { perror(argv[1]); return 1; }
