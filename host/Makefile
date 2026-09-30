@@ -1,0 +1,54 @@
+# Host build of the portable cores (FM synth, stream/console) + harness/tests.
+# Run in the embeddedfmmidi-host container (tools/docker/host) from the repo root, e.g.:
+#   MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/w" -w /w embeddedfmmidi-host make -C host test
+
+FM      := ../fw/core/fmsynth
+BUILD   := build
+CC      ?= gcc
+CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -I$(FM)
+FM_SRC  := $(FM)/fm_op.c $(FM)/fm_tables.c
+STR     := ../fw/core/stream
+CON     := ../fw/core/console
+CON_INC := -I$(STR) -I$(CON)
+CON_SRC := $(STR)/stream.c $(STR)/fmt.c $(CON)/lineed.c $(CON)/console.c
+CON_HDR := $(wildcard $(STR)/*.h $(CON)/*.h)
+# console with the RAM-costly features compiled out (history, TAB completion)
+CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
+
+.PHONY: all test wav demo clean
+all: $(BUILD)/render_wav $(BUILD)/test_fmop $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/console_demo
+
+$(BUILD):
+	mkdir -p $@
+
+$(BUILD)/render_wav: render_wav.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ render_wav.c $(FM_SRC) -lm
+
+$(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ ../tests/test_fmop.c $(FM_SRC) -lm
+
+$(BUILD)/test_console: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(CON_INC) -o $@ ../tests/test_console.c $(CON_SRC)
+
+$(BUILD)/test_console_min: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(CON_INC) $(CON_MIN) -o $@ ../tests/test_console.c $(CON_SRC)
+
+$(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
+
+test: $(BUILD)/test_fmop $(BUILD)/test_console $(BUILD)/test_console_min
+	./$(BUILD)/test_fmop
+	./$(BUILD)/test_console
+	./$(BUILD)/test_console_min
+	@# help text stripped: compile check only (the tests assert on help strings)
+	$(CC) $(CFLAGS) $(CON_INC) $(CON_MIN) -DCONSOLE_CFG_HELP_TEXT=0 -fsyntax-only $(CON_SRC)
+
+# interactive: docker run -it ... make -C host demo
+demo: $(BUILD)/console_demo
+	./$(BUILD)/console_demo
+
+wav: $(BUILD)/render_wav
+	./$(BUILD)/render_wav $(BUILD)/tone440.wav 440 1
+
+clean:
+	rm -rf $(BUILD)
