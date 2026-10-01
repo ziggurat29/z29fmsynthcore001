@@ -155,6 +155,18 @@ void fm_synth_program(fm_synth_t *s, unsigned chan, const fm_patch_t *p)
 		s->ch[chan].patch = p;
 }
 
+/* bank entry not filled in (an all-zero patch could never sound: attack rate 0) */
+static bool instr_empty(const fm_instr_t *ins)
+{
+	for (unsigned i = 0; i < FM_PATCH_BYTES; i++)
+		if (ins->p.r[i])
+			return false;
+	return true;
+}
+
+/* bank drum standing in for GM drum notes the bank lacks, by type (FM_DRUM_*) */
+static const uint8_t s_perc_stand_in[FM_DRUMS] = { 36, 38, 45, 49, 42 };
+
 /* the instrument a note on this channel plays; *transpose / *fixed from the bank */
 static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned note, int *transpose,
 		unsigned *fixed)
@@ -165,12 +177,25 @@ static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned
 	*transpose = 0;
 	*fixed = 0;
 	if (chan == FM_DRUM_CHAN && s->drums == FM_DRUMS_MELODIC) {
+		unsigned d;
 		if (note < FM_PERC_FIRST || note >= FM_PERC_FIRST + FM_PERC_COUNT)
 			return NULL;
 		ins = &s->bank->perc[note - FM_PERC_FIRST];
+		if (instr_empty(ins)) {
+			/* not in the bank: borrow the bank's drum of the same type */
+			d = s_perc_map[note - FM_PERC_FIRST].drum;
+			if (d == NO_DRUM)
+				return NULL;
+			ins = &s->bank->perc[s_perc_stand_in[d] - FM_PERC_FIRST];
+			if (instr_empty(ins))
+				return NULL;
+			*fixed = s_perc_map[note - FM_PERC_FIRST].pitch ? s_perc_map[note - FM_PERC_FIRST].pitch
+					: ins->fixed;
+			return &ins->p;
+		}
 	} else if (ch->patch)
 		return ch->patch;
-	else if (s->bank && s->bank->mel)
+	else if (s->bank && s->bank->mel && !instr_empty(&s->bank->mel[ch->program]))
 		ins = &s->bank->mel[ch->program];
 	else
 		return &g_fm_patches[s_family[ch->program >> 3]].p;

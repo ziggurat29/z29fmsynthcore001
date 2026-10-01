@@ -82,10 +82,14 @@ DROS := $(wildcard ../temp/dosboxcapture/*.dro)
 dro: $(BUILD)/dro_render
 	@for f in $(DROS); do ./$(BUILD)/dro_render $$f $(BUILD)/$$(basename $$f .dro).wav || exit 1; done
 
-# every MIDI file in ../temp/midi/*/ -> build/mid/<name>.wav (32 kHz, the board's rate)
+# every MIDI file in ../temp/midi/*/ -> build/mid/<name>.wav (32 kHz, the board's rate);
+# BANK=path.fmb plays them with an instrument bank (tools/learn_bank.py)
+BANK ?=
 mid: $(BUILD)/mid_render
 	@mkdir -p $(BUILD)/mid
-	@for f in ../temp/midi/*.mid ../temp/midi/*/*.mid; do [ -f "$$f" ] || continue; 		./$(BUILD)/mid_render "$$f" "$(BUILD)/mid/$$(basename "$$f" .mid).wav" || exit 1; done
+	@for f in ../temp/midi/*.mid ../temp/midi/*/*.mid; do [ -f "$$f" ] || continue; \
+		./$(BUILD)/mid_render "$$f" "$(BUILD)/mid/$$(basename "$$f" .mid).wav" $(if $(BANK),-b $(BANK)) \
+		|| exit 1; done
 
 clean:
 	rm -rf $(BUILD)

@@ -9,6 +9,7 @@
 #include "fm_dro.h"
 #include "fm_midi.h"
 #include "fm_smf.h"
+#include "fm_bank.h"
 
 #define FS 32000u
 #define FS_Q8 (FS << 8)
@@ -801,6 +802,86 @@ static void test_smf_misc(void)
 	fm_synth_silence(&g_s);
 }
 
+/* ---- bank files ---- */
+
+static uint8_t g_bk[FM_BANK_HDR + 8 * FM_BANK_ENTRY];
+static uint32_t g_bk_len;
+
+static void bk_begin(uint8_t flags)
+{
+	memcpy(g_bk, "FMBK", 4);
+	g_bk[4] = 1;
+	g_bk[5] = flags;
+	g_bk[6] = g_bk[7] = 0;
+	g_bk_len = FM_BANK_HDR;
+}
+
+static void bk_add(uint8_t kind, uint8_t idx, const fm_patch_t *p, int8_t tr, uint8_t fixed)
+{
+	uint8_t *e = g_bk + g_bk_len;
+	e[0] = kind;
+	e[1] = idx;
+	memcpy(e + 2, p->r, FM_PATCH_BYTES);
+	e[13] = (uint8_t)tr;
+	e[14] = fixed;
+	e[15] = 0;
+	g_bk_len += FM_BANK_ENTRY;
+	g_bk[6]++;
+}
+
+static void test_bank(void)
+{
+	static fm_bank_store_t st;
+	const fm_patch_t *sine = &g_fm_patches[0].p, *bell = &g_fm_patches[5].p;
+
+	bk_begin(FM_BANK_F_MELODIC_DRUMS);
+	bk_add(0, 33, sine, 12, 0);		/* bass, an octave up */
+	bk_add(1, 38, bell, 0, 50);		/* snare: bell at note 50 */
+	bk_add(1, 45, sine, 0, 40);		/* low tom */
+	CHECK(fm_bank_load(&st, g_bk, g_bk_len) == FM_BANK_OK, "load");
+	CHECK(st.nmel == 1 && st.nperc == 2 && st.mel[33].transpose == 12 && st.perc[38 - FM_PERC_FIRST].fixed == 50,
+			"load: %u %u", st.nmel, st.nperc);
+
+	midi_setup();
+	fm_synth_program(&g_s, 0, NULL);
+	fm_bank_apply(&st, &g_s);
+	CHECK(g_s.drums == FM_DRUMS_MELODIC, "flags: drum mode %u", g_s.drums);
+	fm_synth_midi(&g_s, 0xC0, 33, 0);
+	fm_synth_midi(&g_s, 0x90, 40, 100);
+	CHECK(g_s.v[0].patch == &st.mel[33].p && g_s.v[0].key == 52, "bank program: key %u", g_s.v[0].key);
+	fm_synth_midi(&g_s, 0xC1, 0, 0);	/* not in the bank: the piano family's built-in patch */
+	fm_synth_midi(&g_s, 0x91, 60, 100);
+	CHECK(g_s.v[1].patch == &g_fm_patches[1].p && g_s.v[1].key == 60, "missing program -> family patch");
+	fm_synth_midi(&g_s, 0x99, 38, 100);
+	CHECK(g_s.v[2].patch == &st.perc[38 - FM_PERC_FIRST].p && g_s.v[2].key == 50, "drum 38: key %u", g_s.v[2].key);
+	fm_synth_midi(&g_s, 0x99, 40, 100);	/* electric snare: borrows 38 */
+	CHECK(g_s.v[3].patch == &st.perc[38 - FM_PERC_FIRST].p && g_s.v[3].key == 50, "drum 40 -> 38");
+	fm_synth_midi(&g_s, 0x99, 50, 100);	/* high tom: borrows 45, at its own pitch (62) */
+	CHECK(g_s.v[4].patch == &st.perc[45 - FM_PERC_FIRST].p && g_s.v[4].key == 62, "drum 50: key %u",
+			g_s.v[4].key);
+	fm_synth_midi(&g_s, 0x99, 42, 100);	/* hi-hat: no stand-in in this bank -> silent */
+	fm_synth_midi(&g_s, 0x99, 72, 100);	/* whistle: no drum type -> silent */
+	CHECK(fm_synth_active(&g_s) == 5 && g_s.nvoices == FM_VOICES, "silent drums: %u active",
+			fm_synth_active(&g_s));
+	fm_synth_silence(&g_s);
+
+	/* no percussion flag: rhythm mode as before */
+	bk_begin(0);
+	bk_add(0, 0, sine, 0, 0);
+	CHECK(fm_bank_load(&st, g_bk, g_bk_len) == FM_BANK_OK, "load 2");
+	fm_bank_apply(&st, &g_s);
+	CHECK(g_s.drums == FM_DRUMS_RHYTHM, "no flag: drum mode %u", g_s.drums);
+
+	/* errors leave an empty bank */
+	CHECK(fm_bank_load(&st, (const uint8_t *)"FMBX\1\0\0\0", 8) == FM_BANK_E_MAGIC, "magic");
+	bk_begin(0);
+	bk_add(0, 1, sine, 0, 0);
+	CHECK(fm_bank_load(&st, g_bk, g_bk_len - 1) == FM_BANK_E_SHORT, "short");
+	bk_add(1, 20, sine, 0, 0);		/* drum note out of range */
+	CHECK(fm_bank_load(&st, g_bk, g_bk_len) == FM_BANK_E_ENTRY && st.nmel == 0 && st.b.mel == st.mel,
+			"bad entry");
+}
+
 /* a hand-built DRO v2: sine A4 on channel 0, 1000 ms, key off, 300 ms */
 static void test_dro(void)
 {
@@ -881,6 +962,7 @@ int main(void)
 	printf("test_midi_parser\n"); test_midi_parser();
 	printf("test_smf_timing\n");  test_smf_timing();
 	printf("test_smf_misc\n");    test_smf_misc();
+	printf("test_bank\n");        test_bank();
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
 	return g_fail;
 }

@@ -1,10 +1,12 @@
 /* Host harness: render a Standard MIDI File through the MIDI synth to WAV.
  *
- *   mid_render IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|none]
+ *   mid_render IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb]
  *
  * Rate defaults to 32000 (the board's). Loops: extra passes from the loop
  * point (CC111 / CC116) or the start. Drums: channel 10 through OPL rhythm
- * mode (default) or as an ordinary channel. Writes 16-bit mono, renders up
+ * mode (default), with the bank's percussion, or as an ordinary channel. Bank:
+ * an FMBK file (fm_bank.h; tools/learn_bank.py); its flags choose the drum
+ * mode unless -d is given. Writes 16-bit mono, renders up
  * to 3 s past the end (release tails), prints voice statistics.
  */
 #include <stdio.h>
@@ -12,9 +14,11 @@
 #include <stdint.h>
 #include <string.h>
 #include "fm_smf.h"
+#include "fm_bank.h"
 
 static fm_synth_t g_s;
 static fm_smf_t g_m;
+static fm_bank_store_t g_bank;
 static FILE *g_f;
 
 static void put16(uint16_t v) { fputc(v & 0xFF, g_f); fputc(v >> 8, g_f); }
@@ -25,12 +29,15 @@ int main(int argc, char **argv)
 	static uint8_t img[4u << 20];
 	uint32_t fs = 32000u, n = 0, tail, clipped = 0;
 	unsigned max_active = 0, drums = FM_DRUMS_RHYTHM;
+	const char *bank = NULL;
+	int drums_set = 0;
 	int loops = 0, peak = 0, rc;
 	size_t len;
 	FILE *in;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|none]\n", argv[0]);
+		fprintf(stderr, "usage: %s IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb]\n",
+				argv[0]);
 		return 2;
 	}
 	for (int i = 3; i + 1 < argc; i += 2) {
@@ -38,8 +45,12 @@ int main(int argc, char **argv)
 			fs = (uint32_t)atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "-l"))
 			loops = atoi(argv[i + 1]);
-		else if (!strcmp(argv[i], "-d"))
-			drums = !strcmp(argv[i + 1], "none") ? FM_DRUMS_NONE : FM_DRUMS_RHYTHM;
+		else if (!strcmp(argv[i], "-d")) {
+			drums = !strcmp(argv[i + 1], "none") ? FM_DRUMS_NONE
+				: !strcmp(argv[i + 1], "melodic") ? FM_DRUMS_MELODIC : FM_DRUMS_RHYTHM;
+			drums_set = 1;
+		} else if (!strcmp(argv[i], "-b"))
+			bank = argv[i + 1];
 		else {
 			fprintf(stderr, "unknown option %s\n", argv[i]);
 			return 2;
@@ -51,7 +62,23 @@ int main(int argc, char **argv)
 	fclose(in);
 
 	fm_synth_init(&g_s, fs << 8);
-	fm_synth_drum_mode(&g_s, drums);
+	if (bank) {
+		static uint8_t bimg[16384];
+		FILE *bf = fopen(bank, "rb");
+		size_t blen;
+		if (!bf) { perror(bank); return 1; }
+		blen = fread(bimg, 1, sizeof bimg, bf);
+		fclose(bf);
+		rc = fm_bank_load(&g_bank, bimg, (uint32_t)blen);
+		if (rc) {
+			fprintf(stderr, "%s: not a usable bank (error %d)\n", bank, rc);
+			return 1;
+		}
+		fm_bank_apply(&g_bank, &g_s);
+		printf("%s: %u programs, %u drum notes\n", bank, g_bank.nmel, g_bank.nperc);
+	}
+	if (drums_set || !bank)
+		fm_synth_drum_mode(&g_s, drums);
 	rc = fm_smf_open(&g_m, img, (uint32_t)len, fs << 8);
 	if (rc) {
 		fprintf(stderr, "%s: not a usable MIDI file (error %d)\n", argv[1], rc);
