@@ -14,11 +14,16 @@ CON_SRC := $(STR)/stream.c $(STR)/fmt.c $(CON)/lineed.c $(CON)/console.c
 CON_HDR := $(wildcard $(STR)/*.h $(CON)/*.h)
 FS      := ../fw/core/filestore
 FS_SRC  := $(wildcard $(FS)/*.c)
+DISK    := ../fw/core/disk
+FATFS   := ../fw/third_party/fatfs
+DISK_SRC := $(wildcard $(DISK)/*.c)
+# third-party FatFs: no -Werror
+FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
 .PHONY: all test wav patches midi mid dro demo clean
-all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/console_demo
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
@@ -50,13 +55,23 @@ $(BUILD)/test_console_min: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUI
 $(BUILD)/test_filestore: ../tests/test_filestore.c $(FS_SRC) $(wildcard $(FS)/*.h) $(STR)/stream.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(FS) -I$(STR) -o $@ ../tests/test_filestore.c $(FS_SRC)
 
+$(BUILD)/fatfs_ff.o: $(FATFS)/ff.c $(FATFS)/ff.h $(DISK)/ffconf.h | $(BUILD)
+	$(CC) $(FATFS_FLAGS) -c -o $@ $<
+
+$(BUILD)/fatfs_unicode.o: $(FATFS)/ffunicode.c $(FATFS)/ff.h $(DISK)/ffconf.h | $(BUILD)
+	$(CC) $(FATFS_FLAGS) -c -o $@ $<
+
+$(BUILD)/test_disk: ../tests/test_disk.c $(DISK_SRC) $(wildcard $(DISK)/*.h) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o | $(BUILD)
+	$(CC) $(CFLAGS) -I$(DISK) -I$(FATFS) -o $@ ../tests/test_disk.c $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o
+
 $(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
 
-test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore
+test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/test_disk
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
 	./$(BUILD)/test_filestore
+	./$(BUILD)/test_disk
 	./$(BUILD)/test_console
 	./$(BUILD)/test_console_min
 	@# help text stripped: compile check only (the tests assert on help strings)
