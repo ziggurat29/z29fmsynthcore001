@@ -27,34 +27,44 @@ static uint32_t attack_coef(uint32_t t_us, uint32_t fs_q8)
 	return c > 65536u ? 65536u : (uint32_t)c;
 }
 
-void fm_env_enter(fm_env_t *e, unsigned stage)
+/* per-sample step for the current stage (no stage transitions) */
+static void set_step(fm_env_t *e)
 {
 	unsigned r;
 
-	e->stage = (uint8_t)stage;
-	switch (stage) {
+	switch (e->stage) {
 	case FM_EG_ATTACK:
 		r = e->ar;
-		if (r >= 60u) {		/* instant */
-			e->level = 0;
-			fm_env_enter(e, FM_EG_DECAY);
-			return;
-		}
-		e->step = r < 4u ? 0 : attack_coef(rate_us(s_attack_us, r), e->fs_q8);
+		e->step = r < 4u ? 0 : attack_coef(rate_us(s_attack_us, r >= 60u ? 59u : r), e->fs_q8);
 		break;
 	case FM_EG_DECAY:
 	case FM_EG_RELEASE:
-		r = stage == FM_EG_DECAY ? e->dr : e->rr;
+		r = e->stage == FM_EG_DECAY ? e->dr : e->rr;
 		if (r >= 60u)
 			r = 60u;	/* 60..63 share the fastest time */
 		e->step = r < 4u ? 0 : linear_step(rate_us(s_decay_us, r), e->fs_q8);
-		if (stage == FM_EG_DECAY && e->level >= ((uint32_t)e->sl << 16))
-			e->stage = (uint8_t)(e->hold ? FM_EG_SUSTAIN : FM_EG_DECAY);
 		break;
 	default:
 		e->step = 0;
 		break;
 	}
+}
+
+void fm_env_enter(fm_env_t *e, unsigned stage)
+{
+	e->stage = (uint8_t)stage;
+	if (stage == FM_EG_ATTACK && e->ar >= 60u) {	/* instant */
+		e->level = 0;
+		e->stage = FM_EG_DECAY;
+	}
+	if (e->stage == FM_EG_DECAY && e->level >= ((uint32_t)e->sl << 16))
+		e->stage = (uint8_t)(e->hold ? FM_EG_SUSTAIN : FM_EG_RELEASE);
+	set_step(e);
+}
+
+void fm_env_retune(fm_env_t *e)
+{
+	set_step(e);
 }
 
 void fm_env_setup(fm_env_t *e, uint32_t fs_q8, uint8_t ar, uint8_t dr, uint8_t rr,

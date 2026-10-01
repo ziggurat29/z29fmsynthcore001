@@ -15,8 +15,8 @@ CON_HDR := $(wildcard $(STR)/*.h $(CON)/*.h)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test wav patches demo clean
-all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/console_demo
+.PHONY: all test wav patches dro demo clean
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
@@ -26,6 +26,9 @@ $(BUILD)/render_wav: render_wav.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 
 $(BUILD)/render_patches: render_patches.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ render_patches.c $(FM_SRC) -lm
+
+$(BUILD)/dro_render: dro_render.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ dro_render.c $(FM_SRC) -lm
 
 $(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_synth.c $(FM_SRC) -lm
@@ -60,6 +63,11 @@ wav: $(BUILD)/render_wav
 # every built-in patch: arpeggio + chord each -> build/patches.wav
 patches: $(BUILD)/render_patches
 	./$(BUILD)/render_patches $(BUILD)/patches.wav
+
+# every DOSBox capture in ../temp/dosboxcapture/*.dro -> build/<name>.wav (44.1 kHz)
+DROS := $(wildcard ../temp/dosboxcapture/*.dro)
+dro: $(BUILD)/dro_render
+	@for f in $(DROS); do ./$(BUILD)/dro_render $$f $(BUILD)/$$(basename $$f .dro).wav || exit 1; done
 
 clean:
 	rm -rf $(BUILD)

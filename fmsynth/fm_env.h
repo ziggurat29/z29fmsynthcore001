@@ -19,6 +19,7 @@ extern "C" {
 #endif
 
 #define FM_EG_MAX 511u
+#define FM_EG_OFF_AT 0x1F8u	/* decay/release reaching this snaps to silent (as OPL) */
 
 enum { FM_EG_OFF, FM_EG_ATTACK, FM_EG_DECAY, FM_EG_SUSTAIN, FM_EG_RELEASE };
 
@@ -53,6 +54,9 @@ void fm_env_key_off(fm_env_t *e);
 /* internal: enter a stage (computes the per-sample step) */
 void fm_env_enter(fm_env_t *e, unsigned stage);
 
+/* rates changed (fm_env_setup) mid-note: recompute the current stage's step */
+void fm_env_retune(fm_env_t *e);
+
 /* Advance n samples at once (control rate); returns the Q16 level. */
 static inline uint32_t fm_env_advance(fm_env_t *e, unsigned n)
 {
@@ -79,7 +83,7 @@ static inline uint32_t fm_env_advance(fm_env_t *e, unsigned n)
 		break;
 	case FM_EG_RELEASE:
 		e->level += e->step * n;
-		if (e->level >= (FM_EG_MAX << 16)) {
+		if (e->level >= (FM_EG_OFF_AT << 16)) {
 			e->level = FM_EG_MAX << 16;
 			e->stage = FM_EG_OFF;
 		}
