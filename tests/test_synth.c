@@ -726,7 +726,7 @@ static void test_smf_timing(void)
 	while (!fm_smf_done(&g_m))
 		smf_to(g_at + 4096);
 	/* exact end: 333333000 us * 32000 / 1e6 = 10666656 frames */
-	CHECK(g_m.frames == 10666656u, "long: ended at frame %u", g_m.frames);
+	CHECK(g_m.play.frames == 10666656u, "long: ended at frame %u", g_m.play.frames);
 }
 
 static void test_smf_misc(void)
@@ -798,6 +798,145 @@ static void test_smf_misc(void)
 		g_at = 0;
 		smf_to(FS);
 		CHECK(fm_smf_done(&g_m), "cut at %u never ends", cut);
+	}
+	fm_synth_silence(&g_s);
+}
+
+/* ---- streaming: a source behind a read callback ---- */
+
+typedef struct {
+	fm_src_t src;
+	const uint8_t *img;
+	uint32_t reads, max_n, fail_at;	/* fail_at: reads touching it fail (0 = never) */
+} test_src_t;
+
+static int test_read(fm_src_t *s, uint32_t off, void *buf, uint32_t n)
+{
+	test_src_t *t = (test_src_t *)s;
+
+	t->reads++;
+	if (n > t->max_n)
+		t->max_n = n;
+	if (t->fail_at && off + n > t->fail_at)
+		return -1;
+	memcpy(buf, t->img + off, n);
+	return 0;
+}
+
+static void test_src_init(test_src_t *t, const uint8_t *img, uint32_t len, uint32_t fail_at)
+{
+	memset(t, 0, sizeof(*t));
+	t->src.len = len;
+	t->src.read = test_read;
+	t->img = img;
+	t->fail_at = fail_at;
+}
+
+/* the events from memory and through windows must be the same */
+static unsigned same_events(int loops, test_src_t *ts)
+{
+	static fm_smf_t a, b;
+	unsigned n = 0;
+
+	if (fm_smf_open(&a, g_smf, g_smf_len, FS_Q8) || fm_smf_open_src(&b, &ts->src, FS_Q8))
+		return 0;
+	if (a.length_ms != b.length_ms)
+		return 0;
+	fm_smf_loop(&a, loops);
+	fm_smf_loop(&b, loops);
+	for (;;) {
+		fm_ev_t x, y;
+		fm_smf_next(&a, &x);
+		fm_smf_next(&b, &y);
+		if (x.wait != y.wait || x.type != y.type || x.a != y.a || x.b != y.b || x.c != y.c)
+			return 0;
+		n++;
+		if (x.type == FM_EV_END)
+			return n;
+	}
+}
+
+/* fm_ev_pop_t that has nothing ready every other call (a slow feeder) */
+static unsigned g_pop_calls;
+static bool slow_pop(void *ctx, fm_ev_t *ev)
+{
+	if (g_pop_calls++ & 1u)
+		return false;
+	fm_smf_next(ctx, ev);
+	return true;
+}
+
+static void test_smf_stream(void)
+{
+	test_src_t ts;
+	unsigned n;
+
+	/* format 1, 12 tracks interleaved in time, each longer than a window,
+	 * with a loop marker and tempo changes */
+	smf_head(1, 12, 96);
+	for (unsigned k = 0; k < 12; k++) {
+		trk_begin();
+		if (!k) {
+			ev_tempo(0, 500000);
+			ev2(0, 0xB0, 111, 0);
+		}
+		for (unsigned i = 0; i < 100; i++) {
+			if (!k && i == 50)
+				ev_tempo(0, 400000);
+			ev2(i ? 7 + k % 3 : k, 0x90 | k, (uint8_t)(40 + (i + k) % 40), 100);
+			ev2(5, -1, (uint8_t)(40 + (i + k) % 40), 0);
+		}
+		trk_end();
+	}
+	test_src_init(&ts, g_smf, g_smf_len, 0);
+	n = same_events(0, &ts);
+	CHECK(n > 2400, "format 1 streamed: %u events", n);
+	CHECK(ts.max_n <= FM_WIN_SIZE && ts.reads > 12, "reads %u, largest %u", ts.reads, ts.max_n);
+	test_src_init(&ts, g_smf, g_smf_len, 0);
+	CHECK(same_events(2, &ts) > 3 * 2400, "format 1 streamed, looped twice");
+
+	/* format 2 and the long format 0 song */
+	smf_head(2, 2, 100);
+	trk_begin(); ev_tempo(0, 1000000); ev2(0, 0x90, 60, 100); ev2(100, 0x80, 60, 0); trk_end();
+	trk_begin(); ev2(50, 0x90, 62, 100); ev2(100, 0x80, 62, 0); trk_end();
+	test_src_init(&ts, g_smf, g_smf_len, 0);
+	CHECK(same_events(1, &ts) == 10, "format 2 streamed, looped (4 + all off + 4 + end)");
+	smf_head(0, 1, 7);
+	trk_begin();
+	ev_tempo(0, 333333);
+	for (unsigned i = 0; i < 7000; i++)
+		ev2(1, i ? -1 : 0xB0, 7, (uint8_t)(i & 0x7F));
+	trk_end();
+	test_src_init(&ts, g_smf, g_smf_len, 0);
+	CHECK(same_events(0, &ts) == 7001, "long song streamed");
+
+	/* a read error ends the song early, but it ends */
+	test_src_init(&ts, g_smf, g_smf_len, g_smf_len / 2);
+	CHECK(fm_smf_open_src(&g_m, &ts.src, FS_Q8) == FM_SMF_OK, "open with a bad half");
+	CHECK(g_m.length_ms > 100000 && g_m.length_ms < 200000 && g_m.read_errs, "bad half: %u ms, %u errors",
+			g_m.length_ms, g_m.read_errs);
+	test_src_init(&ts, g_smf, g_smf_len, 10);
+	CHECK(fm_smf_open_src(&g_m, &ts.src, FS_Q8) == FM_SMF_E_MAGIC, "unreadable header");
+
+	/* a feeder that falls behind: every event still arrives, late */
+	smf_head(0, 1, 96);
+	trk_begin();
+	for (unsigned i = 0; i < 20; i++) {
+		ev2(0, 0x90, (uint8_t)(50 + i), 100);
+		ev2(1, 0x80, (uint8_t)(50 + i), 0);
+	}
+	trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open slow");
+	{
+		static int16_t buf[FM_BLOCK_MAX];
+		fm_evplay_t p;
+		midi_setup();
+		fm_evplay_init(&p);
+		g_pop_calls = 0;
+		for (unsigned i = 0; i < 2000 && !p.ended; i++)
+			fm_evplay_render(&p, &g_s, NULL, slow_pop, &g_m, buf, FM_BLOCK_MAX);
+		CHECK(p.ended && p.notes == 20 && p.starved > 0, "slow feeder: ended %d, %u notes, starved %u",
+				p.ended, p.notes, p.starved);
 	}
 	fm_synth_silence(&g_s);
 }
@@ -962,6 +1101,7 @@ int main(void)
 	printf("test_midi_parser\n"); test_midi_parser();
 	printf("test_smf_timing\n");  test_smf_timing();
 	printf("test_smf_misc\n");    test_smf_misc();
+	printf("test_smf_stream\n");  test_smf_stream();
 	printf("test_bank\n");        test_bank();
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
 	return g_fail;

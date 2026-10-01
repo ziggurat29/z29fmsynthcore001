@@ -5,83 +5,106 @@
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) { return rd16(p) | (rd16(p + 2) << 16); }
 
-int fm_dro_open(fm_dro_t *d, const uint8_t *img, uint32_t len, uint32_t fs_q8)
+static int open_common(fm_dro_t *d, uint32_t fs_q8)
 {
-	uint32_t hdr;
+	uint8_t h[26];
+	uint32_t hdr, len = d->src->len;
 
-	memset(d, 0, sizeof(*d));
-	if (len < 26u || memcmp(img, "DBRAWOPL", 8))
+	fm_win_reset(&d->win);
+	if (len < 26u || fm_src_read(d->src, 0, h, 26) || memcmp(h, "DBRAWOPL", 8))
 		return FM_DRO_E_MAGIC;
-	if (rd16(img + 8) != 2u || rd16(img + 10) != 0u)
+	if (rd16(h + 8) != 2u || rd16(h + 10) != 0u)
 		return FM_DRO_E_VERSION;
-	if (img[21] != 0u || img[22] != 0u)
+	if (h[21] != 0u || h[22] != 0u)
 		return FM_DRO_E_FORMAT;
-	d->npairs = rd32(img + 12);
-	d->length_ms = rd32(img + 16);
-	d->hw = img[20];
-	d->short_code = img[23];
-	d->long_code = img[24];
-	d->codemap_len = img[25];
+	d->npairs = rd32(h + 12);
+	d->length_ms = rd32(h + 16);
+	d->hw = h[20];
+	d->short_code = h[23];
+	d->long_code = h[24];
+	d->codemap_len = h[25];
 	hdr = 26u + d->codemap_len;
-	if (d->codemap_len > 128u || len < hdr || (len - hdr) / 2u < d->npairs)
+	if (d->codemap_len > 128u || len < hdr || (len - hdr) / 2u < d->npairs
+			|| fm_src_read(d->src, 26, d->codemap, d->codemap_len))
 		return FM_DRO_E_SHORT;
-	d->codemap = img + 26;
-	d->pairs = img + hdr;
+	d->pairs = hdr;
 	d->fs_q8 = fs_q8;
 	return FM_DRO_OK;
+}
+
+int fm_dro_open_src(fm_dro_t *d, fm_src_t *src, uint32_t fs_q8)
+{
+	memset(d, 0, sizeof(*d));
+	d->src = src;
+	return open_common(d, fs_q8);
+}
+
+int fm_dro_open(fm_dro_t *d, const uint8_t *img, uint32_t len, uint32_t fs_q8)
+{
+	memset(d, 0, sizeof(*d));
+	fm_src_mem(&d->own, img, len);
+	d->src = &d->own;
+	return open_common(d, fs_q8);
 }
 
 void fm_dro_rewind(fm_dro_t *d)
 {
 	d->pos = 0;
-	d->wait = 0;
 	d->frac = 0;
 	d->elapsed_ms = 0;
 	d->skipped = 0;
+	fm_evplay_init(&d->play);
 }
 
-/* run commands until a delay (sets wait) or the end */
-static void run(fm_dro_t *d, fm_opl_t *o)
+void fm_dro_next(fm_dro_t *d, fm_ev_t *ev)
 {
-	while (!d->wait && d->pos < d->npairs) {
-		const uint8_t *p = d->pairs + 2u * d->pos++;
-		uint8_t c = p[0], v = p[1];
+	uint32_t wait = 0;
+
+	ev->type = FM_EV_END;
+	while (d->pos < d->npairs) {
+		uint32_t off = d->pairs + 2u * d->pos;
+		int c = fm_src_byte(d->src, &d->win, off), v = fm_src_byte(d->src, &d->win, off + 1u);
 		uint32_t ms;
 
+		if (c < 0 || v < 0) {
+			d->read_errs++;
+			d->pos = d->npairs;	/* the capture ends here */
+			break;
+		}
+		d->pos++;
 		if (c == d->short_code)
-			ms = v + 1u;
+			ms = (uint32_t)v + 1u;
 		else if (c == d->long_code)
-			ms = (v + 1u) << 8;
+			ms = ((uint32_t)v + 1u) << 8;
 		else {
-			if ((c & 0x80u) || (c & 0x7Fu) >= d->codemap_len)
+			if ((c & 0x80) || (c & 0x7F) >= d->codemap_len) {
 				d->skipped++;
-			else
-				fm_opl_write(o, d->codemap[c], v);
-			continue;
+				continue;
+			}
+			ev->type = FM_EV_OPL;
+			ev->a = d->codemap[c];
+			ev->b = (uint8_t)v;
+			break;
 		}
 		/* ms -> frames, keeping the remainder so long songs don't drift */
 		{
 			uint64_t u = (uint64_t)ms * d->fs_q8 + d->frac;
-			d->wait = (uint32_t)(u / 256000u);
+			uint64_t w = wait + u / 256000u;
+			wait = w > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)w;
 			d->frac = (uint32_t)(u % 256000u);
 		}
 		d->elapsed_ms += ms;
 	}
+	ev->wait = wait;
+}
+
+bool fm_dro_pop(void *ctx, fm_ev_t *ev)
+{
+	fm_dro_next(ctx, ev);
+	return true;
 }
 
 void fm_dro_render(fm_dro_t *d, fm_opl_t *o, int16_t *out, unsigned n)
 {
-	while (n) {
-		unsigned k;
-
-		run(d, o);
-		k = n < FM_BLOCK_MAX ? n : FM_BLOCK_MAX;
-		if (d->wait && d->wait < k)
-			k = d->wait;
-		fm_opl_render(o, out, k);
-		if (d->wait)
-			d->wait -= k;
-		out += k;
-		n -= k;
-	}
+	fm_evplay_render(&d->play, NULL, o, fm_dro_pop, d, out, n);
 }
