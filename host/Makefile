@@ -6,7 +6,7 @@ FM      := ../fw/core/fmsynth
 BUILD   := build
 CC      ?= gcc
 CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -I$(FM)
-FM_SRC  := $(FM)/fm_op.c $(FM)/fm_tables.c
+FM_SRC  := $(wildcard $(FM)/*.c)
 STR     := ../fw/core/stream
 CON     := ../fw/core/console
 CON_INC := -I$(STR) -I$(CON)
@@ -15,14 +15,20 @@ CON_HDR := $(wildcard $(STR)/*.h $(CON)/*.h)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test wav demo clean
-all: $(BUILD)/render_wav $(BUILD)/test_fmop $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/console_demo
+.PHONY: all test wav patches demo clean
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
 
 $(BUILD)/render_wav: render_wav.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ render_wav.c $(FM_SRC) -lm
+
+$(BUILD)/render_patches: render_patches.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ render_patches.c $(FM_SRC) -lm
+
+$(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ ../tests/test_synth.c $(FM_SRC) -lm
 
 $(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_fmop.c $(FM_SRC) -lm
@@ -36,8 +42,9 @@ $(BUILD)/test_console_min: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUI
 $(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
 
-test: $(BUILD)/test_fmop $(BUILD)/test_console $(BUILD)/test_console_min
+test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min
 	./$(BUILD)/test_fmop
+	./$(BUILD)/test_synth
 	./$(BUILD)/test_console
 	./$(BUILD)/test_console_min
 	@# help text stripped: compile check only (the tests assert on help strings)
@@ -49,6 +56,10 @@ demo: $(BUILD)/console_demo
 
 wav: $(BUILD)/render_wav
 	./$(BUILD)/render_wav $(BUILD)/tone440.wav 440 1
+
+# every built-in patch: arpeggio + chord each -> build/patches.wav
+patches: $(BUILD)/render_patches
+	./$(BUILD)/render_patches $(BUILD)/patches.wav
 
 clean:
 	rm -rf $(BUILD)
