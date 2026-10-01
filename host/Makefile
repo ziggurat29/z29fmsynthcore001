@@ -17,7 +17,7 @@ FS_SRC  := $(wildcard $(FS)/*.c)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test wav patches dro demo clean
+.PHONY: all test wav patches midi dro demo clean
 all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/console_demo
 
 $(BUILD):
@@ -69,6 +69,10 @@ wav: $(BUILD)/render_wav
 # every built-in patch: arpeggio + chord each -> build/patches.wav
 patches: $(BUILD)/render_patches
 	./$(BUILD)/render_patches $(BUILD)/patches.wav
+
+# the MIDI layer: bend, vibrato, expression, sustain pedal, GM drums -> build/midi_demo.wav
+midi: $(BUILD)/render_patches
+	./$(BUILD)/render_patches $(BUILD)/midi_demo.wav midi
 
 # every DOSBox capture in ../temp/dosboxcapture/*.dro -> build/<name>.wav (44.1 kHz)
 DROS := $(wildcard ../temp/dosboxcapture/*.dro)

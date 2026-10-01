@@ -6,10 +6,16 @@
  * 1 s, then 1 s of release. Prints where each patch starts. Without a
  * patch index, ends with the OPL rhythm-mode drums: each alone, then a beat
  * with a bass line (6 melodic voices left).
+ *
+ *   render_patches OUT.wav midi
+ *
+ * The MIDI layer instead: pitch bend, vibrato (CC1), expression swell (CC11),
+ * sustain pedal, and the GM drum notes 35..81 on channel 10.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include "fm_synth.h"
 
 #define FS 32000u
@@ -87,10 +93,85 @@ static void play_drums(void)
 	fm_synth_rhythm(&g_s, false);
 }
 
+static void midi(uint8_t st, uint8_t d1, uint8_t d2)
+{
+	fm_synth_midi(&g_s, st, d1, d2);
+}
+
+static void bend_glide(int from, int to, unsigned ms)
+{
+	for (unsigned t = 0; t <= ms; t += 10) {
+		int b = from + (to - from) * (int)t / (int)ms;
+		midi(0xE0, (uint8_t)(b & 0x7F), (uint8_t)(b >> 7));
+		run_ms(10);
+	}
+}
+
+static void play_midi(void)
+{
+	static const uint8_t arp[] = { 48, 55, 60, 64, 67, 72 };
+
+	printf("%6.2f s  lead (program 80): bend up 2, down 2, back\n", g_n / (double)FS);
+	midi(0xC0, 80, 0);
+	midi(0x90, 69, 110);
+	run_ms(500);
+	bend_glide(8192, 16383, 400);
+	run_ms(300);
+	bend_glide(16383, 0, 800);
+	run_ms(300);
+	bend_glide(0, 8192, 400);
+	run_ms(300);
+	printf("%6.2f s  vibrato: CC1 0 -> 127 -> 0\n", g_n / (double)FS);
+	for (unsigned v = 0; v <= 127; v += 4) {
+		midi(0xB0, 1, (uint8_t)v);
+		run_ms(40);
+	}
+	run_ms(800);
+	midi(0xB0, 1, 0);
+	run_ms(400);
+	midi(0x80, 69, 0);
+	run_ms(600);
+
+	printf("%6.2f s  strings (program 48): expression swell, then arpeggio under the pedal\n", g_n / (double)FS);
+	midi(0xC1, 48, 0);
+	midi(0xB1, 11, 0);
+	midi(0x91, 60, 100);
+	midi(0x91, 64, 100);
+	midi(0x91, 67, 100);
+	for (unsigned v = 0; v <= 127; v += 2) {
+		midi(0xB1, 11, (uint8_t)v);
+		run_ms(25);
+	}
+	run_ms(500);
+	midi(0x81, 60, 0);
+	midi(0x81, 64, 0);
+	midi(0x81, 67, 0);
+	run_ms(800);
+	midi(0xC2, 0, 0);	/* piano family */
+	midi(0xB2, 64, 127);
+	for (unsigned i = 0; i < sizeof arp; i++) {
+		midi(0x92, arp[i], 100);
+		run_ms(180);
+		midi(0x82, arp[i], 0);
+	}
+	run_ms(1200);
+	midi(0xB2, 64, 0);
+	run_ms(1500);
+
+	printf("%6.2f s  GM drum notes 35..81 on channel 10 (rhythm mode)\n", g_n / (double)FS);
+	for (unsigned n = FM_PERC_FIRST; n < FM_PERC_FIRST + FM_PERC_COUNT; n++) {
+		midi(0x99, (uint8_t)n, 110);
+		run_ms(300);
+		midi(0x89, (uint8_t)n, 0);
+	}
+	run_ms(1500);
+	fm_synth_reset(&g_s);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s OUT.wav [patch_index]\n", argv[0]);
+		fprintf(stderr, "usage: %s OUT.wav [patch_index | midi]\n", argv[0]);
 		return 2;
 	}
 	g_f = fopen(argv[1], "wb");
@@ -100,7 +181,9 @@ int main(int argc, char **argv)
 	fwrite("data\0\0\0\0", 1, 8, g_f);
 
 	fm_synth_init(&g_s, FS << 8);
-	if (argc > 2)
+	if (argc > 2 && !strcmp(argv[2], "midi"))
+		play_midi();
+	else if (argc > 2)
 		play_patch((unsigned)atoi(argv[2]) % g_fm_npatches);
 	else {
 		for (unsigned p = 0; p < g_fm_npatches; p++)

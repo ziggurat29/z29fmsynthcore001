@@ -1,10 +1,16 @@
-/* Polyphonic 2-operator FM synth (portable, integer only, single-threaded).
+/* MIDI synth on the OPL2 register core (portable, integer only, single-threaded).
  *
- * A MIDI-like front end on the OPL2 register core (fm_opl.h): 16 channels,
- * each with a program (patch); notes are allocated to the 9 OPL channels
- * (6 in rhythm mode) with stealing, and played by writing OPL registers, the
- * way a period AdLib driver would. Raw register access stays available
- * (s->opl) for register-dump playback.
+ * A General MIDI style front end: 16 channels with program, volume (CC7),
+ * expression (CC11), pitch bend (range by RPN 0), modulation (CC1, vibrato),
+ * sustain pedal (CC64) and pan (CC10, kept but unused: the output is mono).
+ * Notes go to the 9 OPL channels with stealing, played by writing OPL
+ * registers the way a period AdLib driver would. Channel 10 (index 9) plays
+ * drums: by default through OPL rhythm mode (5 drum sounds, leaving 6
+ * melodic voices), switched on by the first drum note. Raw register access
+ * stays available (s->opl) for register-dump playback.
+ *
+ * Instruments come from a bank (fm_bank_t); without one, each GM program
+ * family gets one of the built-in test patches.
  *
  * Not thread safe: call everything from the audio task (queue events to it).
  */
@@ -22,35 +28,103 @@ extern "C" {
 
 #define FM_VOICES FM_OPL_CHANNELS
 #define FM_CHANNELS 16
+#define FM_DRUM_CHAN 9		/* MIDI channel 10 */
+
+#define FM_PERC_FIRST 35	/* GM percussion notes 35 (bass drum) .. 81 (open triangle) */
+#define FM_PERC_COUNT 47
+
+#ifndef FM_MOD_DEPTH_Q8
+#define FM_MOD_DEPTH_Q8 128	/* vibrato at CC1 = 127: +-0.5 semitone (Q8 semitones) */
+#endif
+#ifndef FM_MOD_RATE_HZ_Q8
+#define FM_MOD_RATE_HZ_Q8 1408	/* vibrato rate 5.5 Hz */
+#endif
 
 /* rhythm-mode sounds (fm_synth_drum) */
 enum { FM_DRUM_BD, FM_DRUM_SD, FM_DRUM_TOM, FM_DRUM_TC, FM_DRUM_HH, FM_DRUMS };
 
+/* how channel 10 plays (fm_synth_drum_mode) */
+enum {
+	FM_DRUMS_RHYTHM,	/* OPL rhythm mode: 6 melodic voices + 5 drums (default) */
+	FM_DRUMS_MELODIC,	/* bank percussion instruments on the 9 voices (needs bank->perc) */
+	FM_DRUMS_NONE,		/* channel 10 is an ordinary melodic channel */
+};
+
+/* an instrument: patch, plus how the note maps to pitch */
+typedef struct {
+	fm_patch_t p;
+	int8_t transpose;	/* semitones added to the note */
+	uint8_t fixed;		/* != 0: always play this note (percussion) */
+} fm_instr_t;
+
+typedef struct {
+	const fm_instr_t *mel;	/* [128] GM programs, or NULL */
+	const fm_instr_t *perc;	/* [FM_PERC_COUNT] GM drum notes from FM_PERC_FIRST, or NULL */
+} fm_bank_t;
+
 typedef struct {
 	uint32_t age;		/* note-on order, for stealing */
-	uint8_t chan, note;
-	bool keyed;		/* key held (note-off not yet seen) */
+	const fm_patch_t *patch;
+	uint8_t chan, note;	/* MIDI channel and note that started it */
+	uint8_t key;		/* note actually played (transpose / fixed note applied) */
+	uint8_t vel;
+	bool keyed;		/* OPL key on (held by the key or by the sustain pedal) */
+	bool sustained;		/* note off seen; the pedal holds it */
 } fm_voice_t;
+
+typedef struct {
+	const fm_patch_t *patch;	/* fm_synth_program(); NULL = from the bank / program */
+	uint8_t program;
+	uint8_t vol, expr, pan, mod;	/* CC7, CC11, CC10, CC1 */
+	uint8_t bank_msb, bank_lsb;	/* CC0, CC32 (kept, not used) */
+	bool sustain;			/* CC64 >= 64 */
+	uint16_t bend;			/* 0..16383, 8192 = centre */
+	uint16_t bend_range;		/* Q8 semitones (RPN 0), default 2 */
+	uint16_t rpn;			/* selected RPN, 0x3FFF = none */
+	int16_t bend_q8;		/* bend now, Q8 semitones */
+} fm_midi_chan_t;
 
 typedef struct {
 	fm_opl_t opl;
 	fm_voice_t v[FM_VOICES];
-	const fm_patch_t *prog[FM_CHANNELS];
+	fm_midi_chan_t ch[FM_CHANNELS];
+	const fm_bank_t *bank;
 	uint32_t age;
+	uint32_t lfo, lfo_inc;	/* vibrato phase, per sample */
+	int16_t vib_q8;		/* vibrato now at full depth, Q8 semitones */
 	uint16_t steals;
 	uint8_t nvoices;	/* 9, or 6 in rhythm mode */
+	uint8_t drums;		/* FM_DRUMS_* */
 } fm_synth_t;
 
 void fm_synth_init(fm_synth_t *s, uint32_t fs_q8);
 
-/* channel program; NULL = built-in patch 0 */
+/* instrument bank (NULL = built-in patches by GM family); applies from the next note */
+void fm_synth_bank(fm_synth_t *s, const fm_bank_t *bank);
+void fm_synth_drum_mode(fm_synth_t *s, unsigned mode);
+
+/* channel patch, overriding the program; NULL = back to the program */
 void fm_synth_program(fm_synth_t *s, unsigned chan, const fm_patch_t *p);
+
+/* ---- MIDI ---- */
+
+/* one channel message: status 0x80..0xEF (channel in the low nibble), data bytes */
+void fm_synth_midi(fm_synth_t *s, uint8_t status, uint8_t d1, uint8_t d2);
 
 /* note 0..127 (60 = middle C), velocity 1..127 (0 = note off) */
 void fm_synth_note_on(fm_synth_t *s, unsigned chan, unsigned note, unsigned vel);
 void fm_synth_note_off(fm_synth_t *s, unsigned chan, unsigned note);
-void fm_synth_all_off(fm_synth_t *s);	/* release everything */
+void fm_synth_cc(fm_synth_t *s, unsigned chan, unsigned cc, unsigned val);
+void fm_synth_program_change(fm_synth_t *s, unsigned chan, unsigned prog);
+void fm_synth_bend(fm_synth_t *s, unsigned chan, unsigned bend14);
+
+/* GM reset: sound off, controllers and programs to defaults, rhythm mode off */
+void fm_synth_reset(fm_synth_t *s);
+
+void fm_synth_all_off(fm_synth_t *s);	/* release everything (the pedal too) */
 void fm_synth_silence(fm_synth_t *s);	/* cut everything now */
+
+/* ---- rhythm mode ---- */
 
 /* Rhythm mode on: OPL channels 6-8 become the 5 drums (built-in sounds),
  * leaving 6 melodic voices. Off: back to 9 voices. */
@@ -60,14 +134,13 @@ void fm_synth_drum(fm_synth_t *s, unsigned drum, unsigned vel);
 
 unsigned fm_synth_active(const fm_synth_t *s);
 
-/* Render n (<= FM_BLOCK_MAX) mono samples. */
-static inline void fm_synth_render(fm_synth_t *s, int16_t *out, unsigned n)
-{
-	fm_opl_render(&s->opl, out, n);
-}
+/* Render n (<= FM_BLOCK_MAX) mono samples (vibrato is updated once per call). */
+void fm_synth_render(fm_synth_t *s, int16_t *out, unsigned n);
 
 /* Q8 Hz of a MIDI note (equal temperament, A4 = 440) */
 uint32_t fm_note_freq_q8(unsigned note);
+/* Q8 Hz of a pitch in Q8 semitones (60 << 8 = middle C), clamped to notes 0..127 */
+uint32_t fm_pitch_freq_q8(int32_t pitch_q8);
 
 #ifdef __cplusplus
 }

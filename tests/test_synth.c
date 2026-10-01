@@ -7,6 +7,7 @@
 #include "fm_op.h"
 #include "fm_synth.h"
 #include "fm_dro.h"
+#include "fm_midi.h"
 
 #define FS 32000u
 #define FS_Q8 (FS << 8)
@@ -127,7 +128,9 @@ static void test_voice(void)
 	int peak = 0;
 
 	fm_synth_init(&g_s, FS_Q8);
-	fm_synth_note_on(&g_s, 0, 69, 127);	/* patch 0 = sine */
+	fm_synth_program(&g_s, 0, &g_fm_patches[0].p);	/* sine */
+	fm_synth_cc(&g_s, 0, 7, 127);	/* full volume (the GM default is 100) */
+	fm_synth_note_on(&g_s, 0, 69, 127);
 	render(buf, FS / 2);
 	for (unsigned i = FS / 4; i < FS / 2; i++)
 		if (abs(buf[i]) > peak) peak = abs(buf[i]);
@@ -140,7 +143,7 @@ static void test_voice(void)
 	render(buf, FS / 10);
 	CHECK(fm_synth_active(&g_s) == 0, "sine still active 100 ms after note off");
 
-	/* velocity 64: 63 steps * 0.25 dB = 15.75 dB lower */
+	/* velocity 64: 40 log10(64 / 127) = -11.9 dB -> 16 TL steps = 12 dB */
 	fm_synth_note_on(&g_s, 0, 69, 64);
 	render(buf, FS / 2);
 	int p2 = 0;
@@ -148,7 +151,7 @@ static void test_voice(void)
 		if (abs(buf[i]) > p2) p2 = abs(buf[i]);
 	double db = 20.0 * log10((double)p2 / peak);
 	printf("  velocity 64: %.2f dB\n", db);
-	CHECK(fabs(db + 15.75) < 0.6, "velocity %.2f dB", db);
+	CHECK(fabs(db + 12.0) < 0.6, "velocity %.2f dB", db);
 	fm_synth_silence(&g_s);
 }
 
@@ -347,6 +350,290 @@ static void test_rhythm(void)
 	CHECK(g_s.nvoices == 9, "rhythm off: %u voices", g_s.nvoices);
 }
 
+/* ---- MIDI layer ---- */
+
+static int peak_range(const int16_t *x, unsigned n)
+{
+	int p = 0;
+	for (unsigned i = 0; i < n; i++)
+		if (abs(x[i]) > p) p = abs(x[i]);
+	return p;
+}
+
+/* sine on channel 0 at full volume */
+static void midi_setup(void)
+{
+	fm_synth_init(&g_s, FS_Q8);
+	fm_synth_program(&g_s, 0, &g_fm_patches[0].p);
+	fm_synth_cc(&g_s, 0, 7, 127);
+}
+
+/* pitch of a held note after a change: settle, then measure 1/4 s */
+static double pitch_now(void)
+{
+	static int16_t buf[FS / 4];
+	render(buf, FS / 50);
+	render(buf, FS / 4);
+	return pitch(buf, FS / 4);
+}
+
+static void test_pitch_q8(void)
+{
+	double worst = 0;
+	for (int p = 0; p <= 127 * 256; p += 37) {
+		double want = 440.0 * pow(2.0, (p / 256.0 - 69.0) / 12.0);
+		double got = fm_pitch_freq_q8(p) / 256.0;
+		double cents = fabs(1200.0 * log2(got / want));
+		if (cents > worst) worst = cents;
+	}
+	printf("  fm_pitch_freq_q8: worst %.2f cents\n", worst);
+	CHECK(worst < 1.5, "pitch error %.2f cents", worst);
+	CHECK(fm_pitch_freq_q8(-5000) == fm_note_freq_q8(0), "clamp low");
+	CHECK(fm_pitch_freq_q8(200 << 8) == fm_note_freq_q8(127), "clamp high");
+}
+
+static void test_bend(void)
+{
+	midi_setup();
+	fm_synth_midi(&g_s, 0x90, 69, 127);
+	double f0 = pitch_now();
+	fm_synth_midi(&g_s, 0xE0, 0x7F, 0x7F);	/* full up, default range 2 */
+	double fu = pitch_now();
+	fm_synth_midi(&g_s, 0xE0, 0x00, 0x00);	/* full down */
+	double fd = pitch_now();
+	/* RPN 0 = 12 semitones, then half up = +6 */
+	fm_synth_midi(&g_s, 0xB0, 101, 0);
+	fm_synth_midi(&g_s, 0xB0, 100, 0);
+	fm_synth_midi(&g_s, 0xB0, 6, 12);
+	fm_synth_midi(&g_s, 0xB0, 38, 0);
+	fm_synth_midi(&g_s, 0xE0, 0x00, 0x60);	/* 0x3000 = 8192 + 4096 */
+	double f6 = pitch_now();
+	/* a new note picks up the bend */
+	fm_synth_midi(&g_s, 0x80, 69, 0);
+	fm_synth_midi(&g_s, 0x90, 57, 127);
+	double f6b = pitch_now();
+	/* NRPN data entry is ignored */
+	fm_synth_midi(&g_s, 0xB0, 99, 0);
+	fm_synth_midi(&g_s, 0xB0, 98, 0);
+	fm_synth_midi(&g_s, 0xB0, 6, 2);
+	double f6c = pitch_now();
+	/* reset all controllers: bend centred */
+	fm_synth_midi(&g_s, 0xB0, 121, 0);
+	double fr = pitch_now();
+	printf("  bend: %.2f  up %.2f  down %.2f  +6 %.2f / %.2f  reset %.2f\n", f0, fu, fd, f6, f6b, fr);
+	CHECK(rel_err(fu, 440.0 * pow(2.0, 8191.0 / 8192.0 * 2.0 / 12.0)) < 0.003, "bend up %.2f", fu);
+	CHECK(rel_err(fd, 391.995) < 0.003, "bend down %.2f", fd);
+	CHECK(rel_err(f6, 622.254) < 0.003, "bend +6 %.2f", f6);
+	CHECK(rel_err(f6b, 311.127) < 0.003, "new note +6 %.2f", f6b);
+	CHECK(rel_err(f6c, f6b) < 0.001, "NRPN changed the range: %.2f", f6c);
+	CHECK(rel_err(fr, 220.0) < 0.003, "reset %.2f", fr);
+	fm_synth_silence(&g_s);
+}
+
+static void test_volume(void)
+{
+	static int16_t buf[FS / 4];
+	midi_setup();
+	fm_synth_midi(&g_s, 0x90, 69, 127);
+	render(buf, FS / 4);
+	int p0 = peak_range(buf, FS / 4);
+	fm_synth_midi(&g_s, 0xB0, 7, 64);	/* on a held note */
+	render(buf, FS / 50);
+	render(buf, FS / 4);
+	int p1 = peak_range(buf, FS / 4);
+	fm_synth_midi(&g_s, 0xB0, 11, 64);
+	render(buf, FS / 50);
+	render(buf, FS / 4);
+	int p2 = peak_range(buf, FS / 4);
+	double d1 = 20 * log10((double)p1 / p0), d2 = 20 * log10((double)p2 / p0);
+	printf("  CC7 64: %.2f dB, + CC11 64: %.2f dB\n", d1, d2);
+	CHECK(fabs(d1 + 12.0) < 0.6, "CC7 %.2f dB", d1);
+	CHECK(fabs(d2 + 24.0) < 0.8, "CC7+CC11 %.2f dB", d2);
+	fm_synth_midi(&g_s, 0xB0, 7, 0);
+	render(buf, FS / 4);
+	CHECK(peak_range(buf, FS / 4) < 64, "CC7 0 not silent: %d", peak_range(buf, FS / 4));
+	fm_synth_silence(&g_s);
+}
+
+static void test_sustain(void)
+{
+	static int16_t buf[FS / 10];
+	midi_setup();
+	fm_synth_midi(&g_s, 0xB0, 64, 127);
+	fm_synth_midi(&g_s, 0x90, 60, 100);
+	fm_synth_midi(&g_s, 0x90, 64, 100);
+	fm_synth_midi(&g_s, 0x80, 60, 0);
+	fm_synth_midi(&g_s, 0x90, 64, 0);	/* note on, velocity 0 = off */
+	render(buf, FS / 10);
+	CHECK(fm_synth_active(&g_s) == 2, "pedal: %u sounding", fm_synth_active(&g_s));
+	CHECK(g_s.v[0].keyed && g_s.v[0].sustained, "pedal: voice 0 keyed %d sustained %d", g_s.v[0].keyed,
+			g_s.v[0].sustained);
+	/* a third note while the pedal is down, still held by its key */
+	fm_synth_midi(&g_s, 0x90, 67, 100);
+	fm_synth_midi(&g_s, 0xB0, 64, 0);
+	render(buf, FS / 10);
+	CHECK(fm_synth_active(&g_s) == 1, "pedal up: %u sounding", fm_synth_active(&g_s));
+	/* all notes off is held by the pedal too */
+	fm_synth_midi(&g_s, 0xB0, 64, 127);
+	fm_synth_midi(&g_s, 0xB0, 123, 0);
+	render(buf, FS / 10);
+	CHECK(fm_synth_active(&g_s) == 1, "all notes off under pedal: %u", fm_synth_active(&g_s));
+	fm_synth_midi(&g_s, 0xB0, 64, 0);
+	render(buf, FS / 10);
+	CHECK(fm_synth_active(&g_s) == 0, "all notes off then pedal up: %u", fm_synth_active(&g_s));
+	/* stealing prefers pedal-held voices to key-held ones */
+	midi_setup();
+	fm_synth_midi(&g_s, 0x90, 40, 100);	/* oldest, held by key */
+	fm_synth_midi(&g_s, 0xB0, 64, 127);
+	for (unsigned i = 1; i < FM_VOICES; i++)
+		fm_synth_midi(&g_s, 0x90, (uint8_t)(40 + i), 100);
+	fm_synth_midi(&g_s, 0x80, 45, 0);	/* pedal holds it */
+	fm_synth_midi(&g_s, 0x90, 70, 100);
+	CHECK(g_s.v[5].note == 70, "stole voice with note %u, not the pedal-held one", g_s.v[5].note);
+	/* all sound off: silent at once */
+	fm_synth_midi(&g_s, 0xB0, 120, 0);
+	render(buf, FS / 100);
+	CHECK(fm_synth_active(&g_s) == 0, "all sound off: %u", fm_synth_active(&g_s));
+}
+
+static void test_vibrato(void)
+{
+	static int16_t buf[FS / 2];
+	double lo = 1e9, hi = 0;
+	midi_setup();
+	fm_synth_midi(&g_s, 0x90, 69, 127);
+	fm_synth_midi(&g_s, 0xB0, 1, 127);
+	render(buf, FS / 2);
+	/* pitch in 20 ms windows over 1/2 s: covers ~3 LFO cycles */
+	for (unsigned w = 0; w + FS / 50 <= FS / 2; w += FS / 50) {
+		double f = pitch(buf + w, FS / 50);
+		if (f < lo) lo = f;
+		if (f > hi) hi = f;
+	}
+	double cents = 1200.0 * log2(hi / lo);
+	printf("  vibrato CC1 127: %.1f .. %.1f Hz (%.0f cents peak to peak)\n", lo, hi, cents);
+	CHECK(cents > 60 && cents < 110, "vibrato %.0f cents", cents);
+	fm_synth_midi(&g_s, 0xB0, 1, 0);
+	double f = pitch_now();
+	CHECK(rel_err(f, 440.0) < 0.002, "vibrato off: %.2f", f);
+	fm_synth_silence(&g_s);
+}
+
+/* test bank: every program a sine an octave up; percussion a fixed note */
+static fm_instr_t g_mel[128], g_perc[FM_PERC_COUNT];
+static const fm_bank_t g_bank = { g_mel, g_perc };
+
+static void test_program(void)
+{
+	midi_setup();
+	fm_synth_program(&g_s, 0, NULL);
+	fm_synth_midi(&g_s, 0xC0, 33, 0);	/* electric bass: family 4 -> built-in "bass" */
+	fm_synth_midi(&g_s, 0x90, 40, 100);
+	CHECK(g_s.v[0].patch == &g_fm_patches[6].p, "program 33 -> %p", (const void *)g_s.v[0].patch);
+	fm_synth_midi(&g_s, 0xC0, 0, 0);
+	fm_synth_midi(&g_s, 0x90, 41, 100);
+	CHECK(g_s.v[1].patch == &g_fm_patches[1].p, "program 0 -> %p", (const void *)g_s.v[1].patch);
+
+	for (unsigned i = 0; i < 128; i++) {
+		g_mel[i].p = g_fm_patches[0].p;
+		g_mel[i].transpose = 12;
+	}
+	for (unsigned i = 0; i < FM_PERC_COUNT; i++) {
+		g_perc[i].p = g_fm_patches[0].p;
+		g_perc[i].fixed = (uint8_t)(60 + i);
+	}
+	midi_setup();
+	fm_synth_bank(&g_s, &g_bank);
+	fm_synth_midi(&g_s, 0xC0, 5, 0);	/* program change drops the fm_synth_program() override */
+	fm_synth_midi(&g_s, 0x90, 57, 127);
+	double f = pitch_now();
+	printf("  bank transpose: note 57 -> %.2f Hz\n", f);
+	CHECK(rel_err(f, 440.0) < 0.002, "transpose %.2f", f);
+	CHECK(g_s.v[0].patch == &g_mel[5].p, "bank program 5");
+	fm_synth_silence(&g_s);
+
+	/* melodic drums: fixed notes on the 9 voices, rhythm mode stays off */
+	fm_synth_drum_mode(&g_s, FM_DRUMS_MELODIC);
+	fm_synth_midi(&g_s, 0x99, 36, 100);
+	CHECK(g_s.v[0].chan == FM_DRUM_CHAN && g_s.v[0].key == 61, "perc 36: chan %u key %u", g_s.v[0].chan,
+			g_s.v[0].key);
+	CHECK(!(fm_opl_reg(&g_s.opl, 0xBD) & FM_RHY_ON) && g_s.nvoices == FM_VOICES, "melodic drums: rhythm on");
+	fm_synth_midi(&g_s, 0x99, 20, 100);	/* not a GM drum note */
+	CHECK(fm_synth_active(&g_s) == 1, "perc 20 sounded");
+	/* channel 10 as a melodic channel */
+	fm_synth_drum_mode(&g_s, FM_DRUMS_NONE);
+	fm_synth_midi(&g_s, 0x99, 20, 100);
+	CHECK(fm_synth_active(&g_s) == 2 && g_s.v[1].key == 32, "drums off: chan 10 note 20 -> key %u", g_s.v[1].key);
+	fm_synth_silence(&g_s);
+}
+
+static void test_gm_drums(void)
+{
+	static int16_t buf[FS / 20];
+	midi_setup();
+	for (unsigned i = 0; i < 8; i++)
+		fm_synth_midi(&g_s, 0x90, (uint8_t)(48 + i), 100);
+	CHECK(fm_synth_active(&g_s) == 8, "8 notes before drums");
+	fm_synth_midi(&g_s, 0x99, 72, 100);	/* long whistle: no OPL drum, nothing happens */
+	CHECK(g_s.nvoices == FM_VOICES, "whistle switched rhythm mode on");
+	fm_synth_midi(&g_s, 0x99, 38, 120);	/* snare: rhythm mode on */
+	CHECK(g_s.nvoices == 6 && (fm_opl_reg(&g_s.opl, 0xBD) & (FM_RHY_ON | FM_RHY_SD)) == (FM_RHY_ON | FM_RHY_SD),
+			"snare: nvoices %u BD %02x", g_s.nvoices, fm_opl_reg(&g_s.opl, 0xBD));
+	render(buf, FS / 20);
+	CHECK(peak_range(buf, FS / 20) > 1000, "snare silent");
+	/* toms are pitched: high tom 50 -> note 62 on channel 8 */
+	fm_synth_midi(&g_s, 0x99, 50, 100);
+	unsigned block, fnum;
+	fm_opl_freq_to_fnum(fm_note_freq_q8(62), &block, &fnum);
+	CHECK(fm_opl_reg(&g_s.opl, 0xA8) == (fnum & 0xFF) && (fm_opl_reg(&g_s.opl, 0xB8) & 0x1F) == ((block << 2) | (fnum >> 8)),
+			"tom pitch %02x %02x", fm_opl_reg(&g_s.opl, 0xA8), fm_opl_reg(&g_s.opl, 0xB8));
+	CHECK(fm_opl_reg(&g_s.opl, 0xBD) & FM_RHY_TOM, "tom not keyed");
+	/* quieter channel: higher TL on the snare carrier (CC7 127 -> 64: +16 steps) */
+	fm_synth_midi(&g_s, 0xB9, 7, 127);
+	fm_synth_midi(&g_s, 0x99, 38, 127);
+	unsigned tl_loud = fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(7, 1)) & 0x3F;
+	fm_synth_midi(&g_s, 0xB9, 7, 64);
+	fm_synth_midi(&g_s, 0x99, 38, 127);
+	unsigned tl_soft = fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(7, 1)) & 0x3F;
+	CHECK(tl_soft == tl_loud + 16, "drum CC7: TL %u -> %u", tl_loud, tl_soft);
+	/* GM reset: rhythm mode off, controllers back */
+	fm_synth_reset(&g_s);
+	CHECK(g_s.nvoices == FM_VOICES && !(fm_opl_reg(&g_s.opl, 0xBD) & FM_RHY_ON), "reset kept rhythm mode");
+	CHECK(g_s.ch[9].vol == 100 && g_s.ch[0].bend == 8192, "reset controllers");
+}
+
+static void test_midi_parser(void)
+{
+	static const uint8_t in[] = {
+		0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7,	/* GM System On */
+		0xC0, 0x18,				/* program 24 (one data byte) */
+		0x90, 60, 100, 64, 100,			/* running status: two notes */
+		0xF8,					/* clock in between */
+		67, 0xFE, 100,				/* active sensing inside a message */
+		0xF0, 0x41, 0x10, 0x42, 0x12, 0x90, 0x40, 0xF7,	/* other SysEx: data ignored */
+		72, 100,				/* running status was cancelled: dropped */
+		0xB0, 7, 90,
+		0xF2, 0x10, 0x20,			/* song position: skipped */
+		0xE0, 0x00,				/* incomplete bend ... */
+		0x80, 60, 0,				/* ... a new status replaces it */
+	};
+	fm_midi_in_t p;
+
+	fm_synth_init(&g_s, FS_Q8);
+	g_s.ch[0].vol = 5;			/* the GM reset puts it back to 100 */
+	fm_midi_in_init(&p);
+	for (unsigned i = 0; i < sizeof in; i++)
+		fm_midi_in_byte(&p, &g_s, in[i]);
+	unsigned keyed = 0;
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		keyed += g_s.v[i].keyed;
+	CHECK(g_s.ch[0].program == 24, "program %u", g_s.ch[0].program);
+	CHECK(keyed == 2, "%u notes held (want 64, 67)", keyed);
+	CHECK(g_s.v[0].note == 60 && !g_s.v[0].keyed, "note 60 not released");
+	CHECK(g_s.ch[0].vol == 90, "CC7 %u", g_s.ch[0].vol);
+	CHECK(g_s.ch[0].bend == 8192, "half a bend message applied");
+}
+
 /* a hand-built DRO v2: sine A4 on channel 0, 1000 ms, key off, 300 ms */
 static void test_dro(void)
 {
@@ -417,6 +704,14 @@ int main(void)
 	printf("test_opl_regs\n");    test_opl_regs();
 	printf("test_rhythm\n");      test_rhythm();
 	printf("test_dro\n");         test_dro();
+	printf("test_pitch_q8\n");    test_pitch_q8();
+	printf("test_bend\n");        test_bend();
+	printf("test_volume\n");      test_volume();
+	printf("test_sustain\n");     test_sustain();
+	printf("test_vibrato\n");     test_vibrato();
+	printf("test_program\n");     test_program();
+	printf("test_gm_drums\n");    test_gm_drums();
+	printf("test_midi_parser\n"); test_midi_parser();
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
 	return g_fail;
 }
