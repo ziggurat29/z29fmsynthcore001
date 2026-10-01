@@ -8,6 +8,7 @@
 #include "fm_synth.h"
 #include "fm_dro.h"
 #include "fm_midi.h"
+#include "fm_smf.h"
 
 #define FS 32000u
 #define FS_Q8 (FS << 8)
@@ -634,6 +635,172 @@ static void test_midi_parser(void)
 	CHECK(g_s.ch[0].bend == 8192, "half a bend message applied");
 }
 
+/* ---- Standard MIDI File player ---- */
+
+/* tiny SMF builder */
+static uint8_t g_smf[200000];
+static uint32_t g_smf_len, g_trk_start;
+
+static void sb(uint8_t b) { g_smf[g_smf_len++] = b; }
+static void sb32(uint32_t v) { sb((uint8_t)(v >> 24)); sb((uint8_t)(v >> 16)); sb((uint8_t)(v >> 8)); sb((uint8_t)v); }
+static void svlq(uint32_t v)
+{
+	uint8_t tmp[5];
+	int n = 0;
+	do { tmp[n++] = (uint8_t)(v & 0x7F); v >>= 7; } while (v);
+	while (n--) sb((uint8_t)(tmp[n] | (n ? 0x80 : 0)));
+}
+static void smf_head(unsigned fmt, unsigned ntrk, unsigned div)
+{
+	g_smf_len = 0;
+	sb('M'); sb('T'); sb('h'); sb('d'); sb32(6);
+	sb(0); sb((uint8_t)fmt); sb(0); sb((uint8_t)ntrk); sb((uint8_t)(div >> 8)); sb((uint8_t)div);
+}
+static void trk_begin(void) { sb('M'); sb('T'); sb('r'); sb('k'); sb32(0); g_trk_start = g_smf_len; }
+static void trk_end(void)
+{
+	uint32_t n;
+	svlq(0); sb(0xFF); sb(0x2F); sb(0);
+	n = g_smf_len - g_trk_start;
+	g_smf[g_trk_start - 4] = (uint8_t)(n >> 24); g_smf[g_trk_start - 3] = (uint8_t)(n >> 16);
+	g_smf[g_trk_start - 2] = (uint8_t)(n >> 8); g_smf[g_trk_start - 1] = (uint8_t)n;
+}
+static void ev_tempo(uint32_t dt, uint32_t us) { svlq(dt); sb(0xFF); sb(0x51); sb(3); sb((uint8_t)(us >> 16)); sb((uint8_t)(us >> 8)); sb((uint8_t)us); }
+static void ev2(uint32_t dt, int st, uint8_t a, uint8_t b) { svlq(dt); if (st >= 0) sb((uint8_t)st); sb(a); sb(b); }
+
+static fm_smf_t g_m;
+
+/* render whole frames up to absolute frame 'to' */
+static uint32_t g_at;
+static void smf_to(uint32_t to)
+{
+	static int16_t buf[4096];
+	while (g_at < to) {
+		unsigned k = to - g_at > 4096 ? 4096 : to - g_at;
+		fm_smf_render(&g_m, &g_s, buf, k);
+		g_at += k;
+	}
+}
+
+static void test_smf_timing(void)
+{
+	/* format 1, 96 ticks/quarter. Track 0: 120 bpm, at tick 96 -> 240 bpm.
+	 * Track 1: A4 on at 0, off at 96 (0.5 s, running status note-on vel 0),
+	 * C5 at 144 (0.625 s), off at 192 (0.75 s). */
+	smf_head(1, 2, 96);
+	trk_begin(); ev_tempo(0, 500000); ev_tempo(96, 250000); trk_end();
+	trk_begin(); ev2(0, 0x90, 69, 100); ev2(96, -1, 69, 0); ev2(48, -1, 72, 100); ev2(48, 0x80, 72, 0); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open");
+	CHECK(g_m.length_ms == 750, "length %u ms", g_m.length_ms);
+	midi_setup();
+	g_at = 0;
+	smf_to(FS / 2);
+	CHECK(g_s.v[0].keyed && g_s.v[0].note == 69, "A4 not held at 0.5 s - 1 frame");
+	smf_to(FS / 2 + 1);
+	CHECK(!g_s.v[0].keyed, "A4 still held at 0.5 s");
+	smf_to(FS * 5 / 8);
+	CHECK(!g_s.v[1].keyed || g_s.v[1].note != 72, "C5 early");
+	smf_to(FS * 5 / 8 + 1);
+	unsigned held = 0;
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		held += g_s.v[i].keyed && g_s.v[i].note == 72;
+	CHECK(held == 1, "C5 not on at 0.625 s");
+	smf_to(FS * 3 / 4 + 1);
+	CHECK(fm_smf_done(&g_m) && g_m.notes == 2, "done %d notes %u", fm_smf_done(&g_m), g_m.notes);
+	CHECK(fm_smf_pos_ms(&g_m) == 750, "pos %u ms", fm_smf_pos_ms(&g_m));
+	fm_synth_silence(&g_s);
+
+	/* no drift: 7000 one-tick steps at 333333 us / 7 ticks = 333.333 s */
+	smf_head(0, 1, 7);
+	trk_begin();
+	ev_tempo(0, 333333);
+	sb(0x00); sb(0xB0); sb(7); sb(100);
+	for (unsigned i = 0; i < 7000; i++)
+		ev2(1, -1, 7, 100);
+	trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open long");
+	CHECK(g_m.length_ms == 333333, "long: length %u ms", g_m.length_ms);
+	midi_setup();
+	g_at = 0;
+	while (!fm_smf_done(&g_m))
+		smf_to(g_at + 4096);
+	/* exact end: 333333000 us * 32000 / 1e6 = 10666656 frames */
+	CHECK(g_m.frames == 10666656u, "long: ended at frame %u", g_m.frames);
+}
+
+static void test_smf_misc(void)
+{
+	/* format 2: tracks one after another, each from its own time 0 */
+	smf_head(2, 2, 100);
+	trk_begin(); ev_tempo(0, 1000000); ev2(0, 0x90, 60, 100); ev2(100, 0x80, 60, 0); trk_end();
+	trk_begin(); ev2(50, 0x90, 62, 100); ev2(100, 0x80, 62, 0); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open fmt 2");
+	CHECK(g_m.length_ms == 2500, "fmt 2 length %u", g_m.length_ms);
+
+	/* loop: CC111 at tick 100 (1 s), song 3 s, loop once more -> 5 s */
+	smf_head(0, 1, 100);
+	trk_begin(); ev_tempo(0, 1000000); ev2(0, 0x90, 60, 100); ev2(100, 0xB0, 111, 0);
+	ev2(0, 0x90, 64, 100); ev2(200, 0x80, 64, 0); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open loop");
+	CHECK(g_m.length_ms == 3000 && !g_m.have_loop, "loop: length %u, loop point kept from the scan", g_m.length_ms);
+	fm_smf_loop(&g_m, 1);
+	midi_setup();
+	g_at = 0;
+	while (!fm_smf_done(&g_m) && g_at < 20 * FS)
+		smf_to(g_at + 1000);
+	CHECK(fm_smf_pos_ms(&g_m) == 5000 && g_m.notes == 3, "loop: ended at %u ms, %u notes", fm_smf_pos_ms(&g_m),
+			g_m.notes);
+	/* forever, on a loop holding no time: must stop, not hang */
+	smf_head(0, 1, 100);
+	trk_begin(); ev2(0, 0x90, 60, 100); ev2(0, 0xB0, 111, 0); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open empty loop");
+	fm_smf_loop(&g_m, -1);
+	g_at = 0;
+	smf_to(1000);
+	CHECK(fm_smf_done(&g_m), "empty loop did not end");
+
+	/* GM System On in the file resets the synth; unknown meta / SysEx skipped */
+	smf_head(0, 1, 96);
+	trk_begin();
+	svlq(0); sb(0xFF); sb(0x01); sb(3); sb('a'); sb('b'); sb('c');
+	svlq(0); sb(0xF0); sb(5); sb(0x7E); sb(0x7F); sb(0x09); sb(0x01); sb(0xF7);
+	svlq(0); sb(0xF0); sb(3); sb(0x43); sb(0x10); sb(0xF7);
+	ev2(0, 0xB0, 7, 33);
+	trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "open sysex");
+	midi_setup();
+	g_s.ch[3].vol = 1;
+	g_at = 0;
+	smf_to(100);
+	CHECK(g_s.ch[3].vol == 100 && g_s.ch[0].vol == 33 && g_m.skipped == 1, "sysex: vol %u %u skipped %u",
+			g_s.ch[3].vol, g_s.ch[0].vol, g_m.skipped);
+
+	/* SMPTE: 25 fps x 40 ticks = 1000 ticks/s, tempo ignored */
+	smf_head(0, 1, 0xE728);
+	trk_begin(); ev_tempo(0, 123456); ev2(500, 0x90, 60, 100); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK && g_m.smpte, "open SMPTE");
+	CHECK(g_m.length_ms == 500, "SMPTE length %u", g_m.length_ms);
+
+	/* bad and truncated files */
+	CHECK(fm_smf_open(&g_m, (const uint8_t *)"RIFF0000", 8, FS_Q8) == FM_SMF_E_MAGIC, "magic");
+	smf_head(3, 1, 96);
+	trk_begin(); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_E_FORMAT, "format 3");
+	smf_head(0, 1, 96);
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_E_SHORT, "no tracks");
+	smf_head(0, 1, 96);
+	trk_begin(); ev2(0, 0x90, 60, 100); ev2(96, 0x80, 60, 0); trk_end();
+	for (uint32_t cut = 14; cut < g_smf_len; cut++) {	/* every truncation: no crash, ends */
+		int rc = fm_smf_open(&g_m, g_smf, cut, FS_Q8);
+		if (rc)
+			continue;
+		g_at = 0;
+		smf_to(FS);
+		CHECK(fm_smf_done(&g_m), "cut at %u never ends", cut);
+	}
+	fm_synth_silence(&g_s);
+}
+
 /* a hand-built DRO v2: sine A4 on channel 0, 1000 ms, key off, 300 ms */
 static void test_dro(void)
 {
@@ -712,6 +879,8 @@ int main(void)
 	printf("test_program\n");     test_program();
 	printf("test_gm_drums\n");    test_gm_drums();
 	printf("test_midi_parser\n"); test_midi_parser();
+	printf("test_smf_timing\n");  test_smf_timing();
+	printf("test_smf_misc\n");    test_smf_misc();
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
 	return g_fail;
 }

@@ -17,8 +17,8 @@ FS_SRC  := $(wildcard $(FS)/*.c)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test wav patches midi dro demo clean
-all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/console_demo
+.PHONY: all test wav patches midi mid dro demo clean
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
@@ -31,6 +31,9 @@ $(BUILD)/render_patches: render_patches.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BU
 
 $(BUILD)/dro_render: dro_render.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ dro_render.c $(FM_SRC) -lm
+
+$(BUILD)/mid_render: mid_render.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ mid_render.c $(FM_SRC) -lm
 
 $(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_synth.c $(FM_SRC) -lm
@@ -78,6 +81,11 @@ midi: $(BUILD)/render_patches
 DROS := $(wildcard ../temp/dosboxcapture/*.dro)
 dro: $(BUILD)/dro_render
 	@for f in $(DROS); do ./$(BUILD)/dro_render $$f $(BUILD)/$$(basename $$f .dro).wav || exit 1; done
+
+# every MIDI file in ../temp/midi/*/ -> build/mid/<name>.wav (32 kHz, the board's rate)
+mid: $(BUILD)/mid_render
+	@mkdir -p $(BUILD)/mid
+	@for f in ../temp/midi/*.mid ../temp/midi/*/*.mid; do [ -f "$$f" ] || continue; 		./$(BUILD)/mid_render "$$f" "$(BUILD)/mid/$$(basename "$$f" .mid).wav" || exit 1; done
 
 clean:
 	rm -rf $(BUILD)
