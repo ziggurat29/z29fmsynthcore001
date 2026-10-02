@@ -92,10 +92,15 @@ patches: $(BUILD)/render_patches
 midi: $(BUILD)/render_patches
 	./$(BUILD)/render_patches $(BUILD)/midi_demo.wav midi
 
-# every DOSBox capture in ../temp/dosboxcapture/*.dro -> build/<name>.wav (44.1 kHz)
-DROS := $(wildcard ../temp/dosboxcapture/*.dro)
+# every DOSBox capture in DRO_DIR/*.dro -> build/<dir name>/<name>.wav (44.1 kHz);
+# e.g. DRO_DIR=../temp/dune2dro for tools/adl2dro's output
+DRO_DIR ?= ../temp/dosboxcapture
+DROS := $(wildcard $(DRO_DIR)/*.dro)
+DRO_OUT := $(BUILD)/$(notdir $(abspath $(DRO_DIR)))
 dro: $(BUILD)/dro_render
-	@for f in $(DROS); do ./$(BUILD)/dro_render $$f $(BUILD)/$$(basename $$f .dro).wav || exit 1; done
+	@mkdir -p $(DRO_OUT)
+	@for f in $(DROS); do ./$(BUILD)/dro_render $$f $(DRO_OUT)/$$(basename $$f .dro).wav || exit 1; done
+	@echo "$(words $(DROS)) capture(s) -> $(DRO_OUT)"
 
 # every MIDI file in ../temp/midi/*/ -> build/mid/<name>.wav (32 kHz, the board's rate);
 # BANK=path.fmb plays them with an instrument bank (tools/learn_bank.py)
