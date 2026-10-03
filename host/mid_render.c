@@ -19,6 +19,7 @@
 static fm_synth_t g_s;
 static fm_smf_t g_m;
 static fm_bank_store_t g_bank;
+static fm_instr_t g_pool[FM_BANK_MAX];
 static FILE *g_f;
 
 static void put16(uint16_t v) { fputc(v & 0xFF, g_f); fputc(v >> 8, g_f); }
@@ -69,7 +70,7 @@ int main(int argc, char **argv)
 		if (!bf) { perror(bank); return 1; }
 		blen = fread(bimg, 1, sizeof bimg, bf);
 		fclose(bf);
-		rc = fm_bank_load(&g_bank, bimg, (uint32_t)blen);
+		rc = fm_bank_load(&g_bank, g_pool, FM_BANK_MAX, bimg, (uint32_t)blen);
 		if (rc) {
 			fprintf(stderr, "%s: not a usable bank (error %d)\n", bank, rc);
 			return 1;

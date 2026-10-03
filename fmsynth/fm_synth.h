@@ -57,14 +57,23 @@ typedef struct {
 	uint8_t fixed;		/* != 0: always play this note (percussion) */
 } fm_instr_t;
 
-/* Entries with an all-zero patch are not in the bank: a missing program plays
+/* An instrument bank, dense (mel / perc: full tables, e.g. compiled in) or
+ * sparse (mel_ix / perc_ix set: 0 = not in the bank, else 1 + the entry's
+ * index in pool; fm_bank.h loads them so, for a few KB less RAM). Entries
+ * with an all-zero patch are not in the bank either: a missing program plays
  * the built-in patch for its GM family, a missing drum note borrows the
  * bank's drum of the same type (bass drum 36, snare 38, tom 45 at the note's
  * pitch, cymbal 49, hi-hat 42), else stays silent. */
 typedef struct {
 	const fm_instr_t *mel;	/* [128] GM programs, or NULL */
 	const fm_instr_t *perc;	/* [FM_PERC_COUNT] GM drum notes from FM_PERC_FIRST, or NULL */
+	const uint8_t *mel_ix;	/* sparse: [128] */
+	const uint8_t *perc_ix;	/* sparse: [FM_PERC_COUNT] */
+	const fm_instr_t *pool;	/* sparse: the entries */
 } fm_bank_t;
+
+/* the bank's instrument for GM program n (perc false) or GM drum note n; NULL = not in it */
+const fm_instr_t *fm_bank_instr(const fm_bank_t *b, bool perc, unsigned n);
 
 typedef struct {
 	uint32_t age;		/* note-on order, for stealing */

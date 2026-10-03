@@ -523,7 +523,7 @@ static void test_vibrato(void)
 
 /* test bank: every program a sine an octave up; percussion a fixed note */
 static fm_instr_t g_mel[128], g_perc[FM_PERC_COUNT];
-static const fm_bank_t g_bank = { g_mel, g_perc };
+static const fm_bank_t g_bank = { .mel = g_mel, .perc = g_perc };
 
 static void test_program(void)
 {
@@ -971,15 +971,21 @@ static void bk_add(uint8_t kind, uint8_t idx, const fm_patch_t *p, int8_t tr, ui
 static void test_bank(void)
 {
 	static fm_bank_store_t st;
+	static fm_instr_t pool[FM_BANK_MAX];
 	const fm_patch_t *sine = &g_fm_patches[0].p, *bell = &g_fm_patches[5].p;
 
 	bk_begin(FM_BANK_F_MELODIC_DRUMS);
 	bk_add(0, 33, sine, 12, 0);		/* bass, an octave up */
 	bk_add(1, 38, bell, 0, 50);		/* snare: bell at note 50 */
 	bk_add(1, 45, sine, 0, 40);		/* low tom */
-	CHECK(fm_bank_load(&st, g_bk, g_bk_len) == FM_BANK_OK, "load");
-	CHECK(st.nmel == 1 && st.nperc == 2 && st.mel[33].transpose == 12 && st.perc[38 - FM_PERC_FIRST].fixed == 50,
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK, "load");
+	const fm_instr_t *b33 = fm_bank_instr(&st.b, false, 33), *d38 = fm_bank_instr(&st.b, true, 38);
+	const fm_instr_t *d45 = fm_bank_instr(&st.b, true, 45);
+	CHECK(st.nmel == 1 && st.nperc == 2 && b33 && b33->transpose == 12 && d38 && d38->fixed == 50 && d45,
 			"load: %u %u", st.nmel, st.nperc);
+	CHECK(b33 == &pool[0] && d38 == &pool[1] && d45 == &pool[2], "entries packed into the pool in order");
+	CHECK(!fm_bank_instr(&st.b, false, 34) && !fm_bank_instr(&st.b, true, 36) && !fm_bank_instr(&st.b, true, 20),
+			"absent entries");
 
 	midi_setup();
 	fm_synth_program(&g_s, 0, NULL);
@@ -987,16 +993,16 @@ static void test_bank(void)
 	CHECK(g_s.drums == FM_DRUMS_MELODIC, "flags: drum mode %u", g_s.drums);
 	fm_synth_midi(&g_s, 0xC0, 33, 0);
 	fm_synth_midi(&g_s, 0x90, 40, 100);
-	CHECK(g_s.v[0].patch == &st.mel[33].p && g_s.v[0].key == 52, "bank program: key %u", g_s.v[0].key);
+	CHECK(g_s.v[0].patch == &b33->p && g_s.v[0].key == 52, "bank program: key %u", g_s.v[0].key);
 	fm_synth_midi(&g_s, 0xC1, 0, 0);	/* not in the bank: the piano family's built-in patch */
 	fm_synth_midi(&g_s, 0x91, 60, 100);
 	CHECK(g_s.v[1].patch == &g_fm_patches[1].p && g_s.v[1].key == 60, "missing program -> family patch");
 	fm_synth_midi(&g_s, 0x99, 38, 100);
-	CHECK(g_s.v[2].patch == &st.perc[38 - FM_PERC_FIRST].p && g_s.v[2].key == 50, "drum 38: key %u", g_s.v[2].key);
+	CHECK(g_s.v[2].patch == &d38->p && g_s.v[2].key == 50, "drum 38: key %u", g_s.v[2].key);
 	fm_synth_midi(&g_s, 0x99, 40, 100);	/* electric snare: borrows 38 */
-	CHECK(g_s.v[3].patch == &st.perc[38 - FM_PERC_FIRST].p && g_s.v[3].key == 50, "drum 40 -> 38");
+	CHECK(g_s.v[3].patch == &d38->p && g_s.v[3].key == 50, "drum 40 -> 38");
 	fm_synth_midi(&g_s, 0x99, 50, 100);	/* high tom: borrows 45, at its own pitch (62) */
-	CHECK(g_s.v[4].patch == &st.perc[45 - FM_PERC_FIRST].p && g_s.v[4].key == 62, "drum 50: key %u",
+	CHECK(g_s.v[4].patch == &d45->p && g_s.v[4].key == 62, "drum 50: key %u",
 			g_s.v[4].key);
 	fm_synth_midi(&g_s, 0x99, 42, 100);	/* hi-hat: no stand-in in this bank -> silent */
 	fm_synth_midi(&g_s, 0x99, 72, 100);	/* whistle: no drum type -> silent */
@@ -1007,18 +1013,36 @@ static void test_bank(void)
 	/* no percussion flag: rhythm mode as before */
 	bk_begin(0);
 	bk_add(0, 0, sine, 0, 0);
-	CHECK(fm_bank_load(&st, g_bk, g_bk_len) == FM_BANK_OK, "load 2");
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK, "load 2");
 	fm_bank_apply(&st, &g_s);
 	CHECK(g_s.drums == FM_DRUMS_RHYTHM, "no flag: drum mode %u", g_s.drums);
 
+	/* a repeated program replaces the earlier entry, in the same pool slot */
+	bk_begin(0);
+	bk_add(0, 5, sine, 0, 0);
+	bk_add(0, 6, sine, 0, 0);
+	bk_add(0, 5, bell, 3, 0);
+	CHECK(fm_bank_load(&st, pool, 2, g_bk, g_bk_len) == FM_BANK_OK && st.nmel == 2, "repeat: fits in 2");
+	CHECK(fm_bank_instr(&st.b, false, 5) == &pool[0] && pool[0].transpose == 3 &&
+			!memcmp(pool[0].p.r, bell->r, FM_PATCH_BYTES), "repeat replaces");
+
+	/* a second bank after the first in one pool; one too big for what is left */
+	static fm_bank_store_t st2;
+	CHECK(fm_bank_load(&st2, pool + 2, FM_BANK_MAX - 2, g_bk, g_bk_len) == FM_BANK_OK &&
+			fm_bank_instr(&st2.b, false, 6) == &pool[3] && fm_bank_instr(&st.b, false, 6) == &pool[1],
+			"two banks share a pool");
+	CHECK(fm_bank_load(&st2, pool + 2, 1, g_bk, g_bk_len) == FM_BANK_E_FULL && st2.nmel == 0 &&
+			!fm_bank_instr(&st2.b, false, 5), "full");
+
 	/* errors leave an empty bank */
-	CHECK(fm_bank_load(&st, (const uint8_t *)"FMBX\1\0\0\0", 8) == FM_BANK_E_MAGIC, "magic");
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, (const uint8_t *)"FMBX\1\0\0\0", 8) == FM_BANK_E_MAGIC,
+			"magic");
 	bk_begin(0);
 	bk_add(0, 1, sine, 0, 0);
-	CHECK(fm_bank_load(&st, g_bk, g_bk_len - 1) == FM_BANK_E_SHORT, "short");
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len - 1) == FM_BANK_E_SHORT, "short");
 	bk_add(1, 20, sine, 0, 0);		/* drum note out of range */
-	CHECK(fm_bank_load(&st, g_bk, g_bk_len) == FM_BANK_E_ENTRY && st.nmel == 0 && st.b.mel == st.mel,
-			"bad entry");
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_E_ENTRY && st.nmel == 0 &&
+			!fm_bank_instr(&st.b, false, 1), "bad entry");
 }
 
 /* a hand-built DRO v2: sine A4 on channel 0, 1000 ms, key off, 300 ms */

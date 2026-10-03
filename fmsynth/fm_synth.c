@@ -164,6 +164,32 @@ static bool instr_empty(const fm_instr_t *ins)
 	return true;
 }
 
+const fm_instr_t *fm_bank_instr(const fm_bank_t *b, bool perc, unsigned n)
+{
+	const fm_instr_t *ins = NULL;
+	const uint8_t *ix;
+
+	if (!b)
+		return NULL;
+	if (perc) {
+		if (n < FM_PERC_FIRST || n >= FM_PERC_FIRST + FM_PERC_COUNT)
+			return NULL;
+		n -= FM_PERC_FIRST;
+		ix = b->perc_ix;
+		if (!ix && b->perc)
+			ins = &b->perc[n];
+	} else {
+		if (n > 127u)
+			return NULL;
+		ix = b->mel_ix;
+		if (!ix && b->mel)
+			ins = &b->mel[n];
+	}
+	if (ix && ix[n])
+		ins = &b->pool[ix[n] - 1u];
+	return ins && !instr_empty(ins) ? ins : NULL;
+}
+
 /* bank drum standing in for GM drum notes the bank lacks, by type (FM_DRUM_*) */
 static const uint8_t s_perc_stand_in[FM_DRUMS] = { 36, 38, 45, 49, 42 };
 
@@ -180,14 +206,14 @@ static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned
 		unsigned d;
 		if (note < FM_PERC_FIRST || note >= FM_PERC_FIRST + FM_PERC_COUNT)
 			return NULL;
-		ins = &s->bank->perc[note - FM_PERC_FIRST];
-		if (instr_empty(ins)) {
+		ins = fm_bank_instr(s->bank, true, note);
+		if (!ins) {
 			/* not in the bank: borrow the bank's drum of the same type */
 			d = s_perc_map[note - FM_PERC_FIRST].drum;
 			if (d == NO_DRUM)
 				return NULL;
-			ins = &s->bank->perc[s_perc_stand_in[d] - FM_PERC_FIRST];
-			if (instr_empty(ins))
+			ins = fm_bank_instr(s->bank, true, s_perc_stand_in[d]);
+			if (!ins)
 				return NULL;
 			*fixed = s_perc_map[note - FM_PERC_FIRST].pitch ? s_perc_map[note - FM_PERC_FIRST].pitch
 					: ins->fixed;
@@ -195,9 +221,7 @@ static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned
 		}
 	} else if (ch->patch)
 		return ch->patch;
-	else if (s->bank && s->bank->mel && !instr_empty(&s->bank->mel[ch->program]))
-		ins = &s->bank->mel[ch->program];
-	else
+	else if (!(ins = fm_bank_instr(s->bank, false, ch->program)))
 		return &g_fm_patches[s_family[ch->program >> 3]].p;
 	*transpose = ins->transpose;
 	*fixed = ins->fixed;
@@ -311,7 +335,7 @@ void fm_synth_note_on(fm_synth_t *s, unsigned chan, unsigned note, unsigned vel)
 	if (vel > 127u)
 		vel = 127u;
 	if (chan == FM_DRUM_CHAN && (s->drums == FM_DRUMS_RHYTHM || (s->drums == FM_DRUMS_MELODIC &&
-			!(s->bank && s->bank->perc)))) {
+			!(s->bank && (s->bank->perc || s->bank->perc_ix))))) {
 		drum_note(s, note, vel);
 		return;
 	}

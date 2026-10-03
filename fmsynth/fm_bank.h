@@ -32,19 +32,27 @@ enum {
 	FM_BANK_E_MAGIC = -1,	/* not a bank file / unknown version */
 	FM_BANK_E_SHORT = -2,	/* fewer bytes than the entry count says */
 	FM_BANK_E_ENTRY = -3,	/* bad kind or index */
+	FM_BANK_E_FULL = -4,	/* more entries than the pool given has room for */
 };
 
-/* RAM for a loaded bank (~2.3 KB); b.mel / b.perc point into it */
+/* most entries a bank can have: every program and drum note */
+#define FM_BANK_MAX (128u + FM_PERC_COUNT)
+
+/* A loaded bank: its index here (~190 bytes; b is the sparse fm_bank_t), its
+ * entries in a pool the caller gives (13 bytes each), so banks can share one
+ * pool sized for what they hold rather than 175 entries each. */
 typedef struct {
-	fm_instr_t mel[128];
-	fm_instr_t perc[FM_PERC_COUNT];
+	uint8_t mel_ix[128];
+	uint8_t perc_ix[FM_PERC_COUNT];
 	fm_bank_t b;
 	uint8_t flags;
-	uint16_t nmel, nperc;	/* entries loaded */
+	uint16_t nmel, nperc;	/* entries loaded (pool entries used: their sum) */
 } fm_bank_store_t;
 
-/* Load a bank image; FM_BANK_OK or FM_BANK_E_* (the store is then empty). */
-int fm_bank_load(fm_bank_store_t *st, const uint8_t *img, uint32_t len);
+/* Load a bank image, its entries into pool[0..cap) (cap up to FM_BANK_MAX;
+ * a repeated program / drum note replaces the earlier one). FM_BANK_OK or
+ * FM_BANK_E_* (the store is then empty). */
+int fm_bank_load(fm_bank_store_t *st, fm_instr_t *pool, unsigned cap, const uint8_t *img, uint32_t len);
 
 /* Use a loaded bank: fm_synth_bank, and the drum mode its flags ask for. */
 void fm_bank_apply(const fm_bank_store_t *st, fm_synth_t *s);
