@@ -95,12 +95,15 @@ midi: $(BUILD)/render_patches
 # every DOSBox capture in DRO_DIR/*.dro -> build/<dir name>/<name>.wav (44.1 kHz);
 # e.g. DRO_DIR=../temp/dune2dro for tools/adl2dro's output
 DRO_DIR ?= ../temp/dosboxcapture
-DROS := $(wildcard $(DRO_DIR)/*.dro)
+# (a shell glob, not $(wildcard): names may have spaces, "DUNE4_06-Ambient 05.dro";
+# the old .wavs go first, so renamed captures leave none behind)
 DRO_OUT := $(BUILD)/$(notdir $(abspath $(DRO_DIR)))
 dro: $(BUILD)/dro_render
 	@mkdir -p $(DRO_OUT)
-	@for f in $(DROS); do ./$(BUILD)/dro_render $$f $(DRO_OUT)/$$(basename $$f .dro).wav || exit 1; done
-	@echo "$(words $(DROS)) capture(s) -> $(DRO_OUT)"
+	@rm -f $(DRO_OUT)/*.wav
+	@n=0; for f in "$(DRO_DIR)"/*.dro; do [ -f "$$f" ] || continue; \
+		./$(BUILD)/dro_render "$$f" "$(DRO_OUT)/$$(basename "$$f" .dro).wav" >/dev/null || exit 1; n=$$((n + 1)); done; \
+	echo "$$n capture(s) -> $(DRO_OUT)"
 
 # every MIDI file in ../temp/midi/*/ -> build/mid/<name>.wav (32 kHz, the board's rate);
 # BANK=path.fmb plays them with an instrument bank (tools/learn_bank.py)
