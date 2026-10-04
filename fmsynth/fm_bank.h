@@ -6,12 +6,18 @@
  *   header  8 bytes: "FMBK", u8 version (1), u8 flags, u16 LE entry count
  *   entry  16 bytes: u8 kind (0 melodic, 1 percussion), u8 index (GM program
  *                    0..127, or GM drum note 35..81), 11 patch bytes (SBI
- *                    order, fm_patch.h), s8 transpose, u8 fixed note, u8 0
+ *                    order, fm_patch.h), s8 transpose, u8 fixed note,
+ *                    u8 flags (FM_INSTR_*; 0 in older files)
  *
  * flags bit 0: play channel 10 with the bank's percussion (FM_DRUMS_MELODIC).
+ * Without it channel 10 plays OPL rhythm mode, and a percussion entry is a
+ * rhythm-mode drum patch for its note's drum type: the bass drum uses both
+ * operators, the snare / hi-hat / tom / cymbal (one slot each) the first
+ * operator's bytes; a fixed note tunes the drum's OPL channel (shared by
+ * hi-hat + snare and by tom + cymbal), as game drivers do.
  * Programs a bank leaves out play the built-in patch for their GM family;
  * drum notes it leaves out borrow its bass drum / snare / hi-hat / cymbal /
- * tom (by GM drum type).
+ * tom (by GM drum type), and in rhythm mode, failing that, the built-in drum.
  */
 #ifndef FM_BANK_H
 #define FM_BANK_H
@@ -39,7 +45,7 @@ enum {
 #define FM_BANK_MAX (128u + FM_PERC_COUNT)
 
 /* A loaded bank: its index here (~190 bytes; b is the sparse fm_bank_t), its
- * entries in a pool the caller gives (13 bytes each), so banks can share one
+ * entries in a pool the caller gives (14 bytes each), so banks can share one
  * pool sized for what they hold rather than 175 entries each. */
 typedef struct {
 	uint8_t mel_ix[128];

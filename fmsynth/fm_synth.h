@@ -2,11 +2,13 @@
  *
  * A General MIDI style front end: 16 channels with program, volume (CC7),
  * expression (CC11), pitch bend (range by RPN 0), modulation (CC1, vibrato),
- * sustain pedal (CC64) and pan (CC10, kept but unused: the output is mono).
+ * sustain pedal (CC64), mono / poly mode (CC126 / CC127) and pan (CC10, kept
+ * but unused: the output is mono).
  * Notes go to the 9 OPL channels with stealing, played by writing OPL
  * registers the way a period AdLib driver would. Channel 10 (index 9) plays
  * drums: by default through OPL rhythm mode (5 drum sounds, leaving 6
- * melodic voices), switched on by the first drum note. Raw register access
+ * melodic voices), switched on by the first drum note; a bank's percussion
+ * entries replace the built-in drum sounds there (fm_bank.h). Raw register access
  * stays available (s->opl) for register-dump playback.
  *
  * Instruments come from a bank (fm_bank_t); without one, each GM program
@@ -50,11 +52,16 @@ enum {
 	FM_DRUMS_NONE,		/* channel 10 is an ordinary melodic channel */
 };
 
+/* fm_instr_t flags */
+#define FM_INSTR_CARRIER_LEVEL 0x01u	/* level (velocity, CC7, CC11) on the carrier only,
+					 * additive too, as many game drivers do */
+
 /* an instrument: patch, plus how the note maps to pitch */
 typedef struct {
 	fm_patch_t p;
 	int8_t transpose;	/* semitones added to the note */
 	uint8_t fixed;		/* != 0: always play this note (percussion) */
+	uint8_t flags;		/* FM_INSTR_* */
 } fm_instr_t;
 
 /* An instrument bank, dense (mel / perc: full tables, e.g. compiled in) or
@@ -81,6 +88,7 @@ typedef struct {
 	uint8_t chan, note;	/* MIDI channel and note that started it */
 	uint8_t key;		/* note actually played (transpose / fixed note applied) */
 	uint8_t vel;
+	uint8_t flags;		/* the instrument's FM_INSTR_* */
 	bool keyed;		/* OPL key on (held by the key or by the sustain pedal) */
 	bool sustained;		/* note off seen; the pedal holds it */
 } fm_voice_t;
@@ -91,6 +99,7 @@ typedef struct {
 	uint8_t vol, expr, pan, mod;	/* CC7, CC11, CC10, CC1 */
 	uint8_t bank_msb, bank_lsb;	/* CC0, CC32 (kept, not used) */
 	bool sustain;			/* CC64 >= 64 */
+	bool mono;			/* mono mode (CC126; CC127 = poly): one voice, each note takes it over */
 	uint16_t bend;			/* 0..16383, 8192 = centre */
 	uint16_t bend_range;		/* Q8 semitones (RPN 0), default 2 */
 	uint16_t rpn;			/* selected RPN, 0x3FFF = none */
@@ -108,6 +117,9 @@ typedef struct {
 	uint16_t steals;
 	uint8_t nvoices;	/* 9, or 6 in rhythm mode */
 	uint8_t drums;		/* FM_DRUMS_* */
+	uint8_t drum_tl[FM_DRUMS];	/* rhythm mode: each drum's TL byte before velocity */
+	uint8_t drum_bank;	/* rhythm mode: drums (bit FM_DRUM_*) now playing a bank patch */
+	uint8_t drum_bank_hz;	/* rhythm mode: channels 6..8 (bits 0..2) tuned by a bank drum */
 } fm_synth_t;
 
 void fm_synth_init(fm_synth_t *s, uint32_t fs_q8);

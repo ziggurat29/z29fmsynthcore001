@@ -51,6 +51,7 @@ int fm_bank_load(fm_bank_store_t *st, fm_instr_t *pool, unsigned cap, const uint
 		memcpy(ins->p.r, e + 2, FM_PATCH_BYTES);
 		ins->transpose = (int8_t)e[13];
 		ins->fixed = e[14] & 0x7Fu;
+		ins->flags = e[15];
 	}
 	st->flags = img[5];
 	return FM_BANK_OK;

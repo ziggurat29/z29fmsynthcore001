@@ -177,6 +177,28 @@ static void test_alloc(void)
 	for (int k = 0; k < 100; k++)
 		render(buf, FM_BLOCK_MAX);
 	CHECK(fm_synth_active(&g_s) == 0, "organ not released");
+
+	/* mono mode (CC126): each note takes over the channel's voice, cutting the
+	 * last one's release; other channels and poly mode (CC127) as before */
+	fm_synth_init(&g_s, FS_Q8);
+	fm_synth_program(&g_s, 0, &g_fm_patches[0].p);
+	fm_synth_program(&g_s, 1, &g_fm_patches[0].p);
+	fm_synth_cc(&g_s, 0, 126, 1);
+	CHECK(g_s.ch[0].mono && !g_s.ch[1].mono, "mono on");
+	fm_synth_note_on(&g_s, 1, 40, 100);
+	fm_synth_note_on(&g_s, 0, 60, 100);
+	fm_synth_note_off(&g_s, 0, 60);
+	render(buf, FM_BLOCK_MAX);
+	fm_synth_note_on(&g_s, 0, 62, 100);	/* 60 still releasing: its voice */
+	fm_synth_note_on(&g_s, 0, 64, 100);	/* 62 held: its voice too */
+	CHECK(fm_synth_active(&g_s) == 2 && g_s.v[1].note == 64 && g_s.v[1].chan == 0 && g_s.v[0].note == 40,
+			"mono: %u active, voice 1 note %u", fm_synth_active(&g_s), g_s.v[1].note);
+	fm_synth_cc(&g_s, 0, 127, 0);
+	CHECK(!g_s.ch[0].mono && !g_s.v[1].keyed, "poly on: notes off");
+	fm_synth_note_on(&g_s, 0, 65, 100);
+	fm_synth_note_on(&g_s, 0, 67, 100);
+	CHECK(fm_synth_active(&g_s) == 4, "poly: %u active", fm_synth_active(&g_s));
+	CHECK(g_s.steals == 0, "mono stole %u", g_s.steals);
 }
 
 /* every built-in patch sounds and ends */
@@ -1016,6 +1038,83 @@ static void test_bank(void)
 	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK, "load 2");
 	fm_bank_apply(&st, &g_s);
 	CHECK(g_s.drums == FM_DRUMS_RHYTHM, "no flag: drum mode %u", g_s.drums);
+
+	/* rhythm mode with bank drums: the patch goes into the drum's slot(s), a
+	 * fixed note tunes its channel; drums the bank lacks keep the built-in sound */
+	static const fm_patch_t hh = { { 0x0E, 0x11, 0x05, 0x2A, 0xF8, 0xE7, 0x47, 0x36, 0x01, 0x02, 0x07 } };
+	static const fm_patch_t kick = { { 0x00, 0x21, 0x0B, 0x08, 0xA8, 0xD6, 0x4C, 0x4F, 0x00, 0x00, 0x08 } };
+	bk_begin(0);
+	bk_add(1, 42, &hh, 0, 90);
+	bk_add(1, 36, &kick, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK, "load rhythm bank");
+	midi_setup();
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0xB9, 7, 127);
+	unsigned hs = fm_opl_slot_off(7, 0), block, fnum;
+	fm_synth_midi(&g_s, 0x99, 38, 127);	/* snare first: built-in, rhythm on */
+	unsigned sd_ar = fm_opl_reg(&g_s.opl, 0x60 + fm_opl_slot_off(7, 1));
+	unsigned b7 = fm_opl_reg(&g_s.opl, 0xB7), a7 = fm_opl_reg(&g_s.opl, 0xA7);
+	fm_synth_midi(&g_s, 0x99, 42, 127);	/* hi-hat: the bank's, operator 0 bytes, at note 90 */
+	fm_opl_freq_to_fnum(fm_note_freq_q8(90), &block, &fnum);
+	CHECK(fm_opl_reg(&g_s.opl, 0x20 + hs) == 0x0E && fm_opl_reg(&g_s.opl, 0x40 + hs) == 0x05 &&
+			fm_opl_reg(&g_s.opl, 0x60 + hs) == 0xF8 && fm_opl_reg(&g_s.opl, 0x80 + hs) == 0x47 &&
+			fm_opl_reg(&g_s.opl, 0xE0 + hs) == 0x01 && fm_opl_reg(&g_s.opl, 0xC7) == 0x07,
+			"bank hi-hat slot: %02x %02x", fm_opl_reg(&g_s.opl, 0x20 + hs), fm_opl_reg(&g_s.opl, 0x40 + hs));
+	CHECK(fm_opl_reg(&g_s.opl, 0xA7) == (fnum & 0xFF) && (fm_opl_reg(&g_s.opl, 0xB7) & 0x1F) == ((block << 2) | (fnum >> 8)),
+			"bank hi-hat pitch %02x %02x", fm_opl_reg(&g_s.opl, 0xA7), fm_opl_reg(&g_s.opl, 0xB7));
+	CHECK(fm_opl_reg(&g_s.opl, 0x60 + fm_opl_slot_off(7, 1)) == sd_ar, "hi-hat touched the snare slot");
+	fm_synth_midi(&g_s, 0x99, 42, 1);	/* velocity on the bank patch's own TL */
+	CHECK((fm_opl_reg(&g_s.opl, 0x40 + hs) & 0x3F) == 63 &&
+			(fm_opl_reg(&g_s.opl, 0x40 + hs) & 0xC0) == 0, "hi-hat vel 1: TL %02x", fm_opl_reg(&g_s.opl, 0x40 + hs));
+	fm_synth_midi(&g_s, 0x99, 44, 100);	/* pedal hi-hat: borrows 42 */
+	CHECK(fm_opl_reg(&g_s.opl, 0x20 + hs) == 0x0E, "pedal hi-hat did not borrow 42");
+	fm_synth_midi(&g_s, 0x99, 35, 100);	/* acoustic bass drum: borrows 36, both slots + C6 */
+	CHECK(fm_opl_reg(&g_s.opl, 0x20 + fm_opl_slot_off(6, 0)) == 0x00 &&
+			fm_opl_reg(&g_s.opl, 0x20 + fm_opl_slot_off(6, 1)) == 0x21 &&
+			fm_opl_reg(&g_s.opl, 0x60 + fm_opl_slot_off(6, 1)) == 0xD6 && fm_opl_reg(&g_s.opl, 0xC6) == 0x08,
+			"bank bass drum");
+	CHECK(g_s.drum_bank == ((1u << FM_DRUM_HH) | (1u << FM_DRUM_BD)) && g_s.drum_bank_hz == 2,
+			"bank drum bits %02x %02x", g_s.drum_bank, g_s.drum_bank_hz);
+	/* a bank without drums: the built-in sounds and pitches come back */
+	bk_begin(0);
+	bk_add(0, 0, sine, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK, "load 3");
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0x99, 42, 127);
+	fm_synth_midi(&g_s, 0x99, 36, 127);
+	CHECK(fm_opl_reg(&g_s.opl, 0x20 + hs) == 0x01 && fm_opl_reg(&g_s.opl, 0xC7) == 0 &&
+			fm_opl_reg(&g_s.opl, 0xA7) == a7 && fm_opl_reg(&g_s.opl, 0xB7) == b7 &&
+			fm_opl_reg(&g_s.opl, 0xC6) == 0x0C && g_s.drum_bank == 0 && g_s.drum_bank_hz == 0,
+			"built-in drums back: %02x %02x", fm_opl_reg(&g_s.opl, 0x20 + hs), fm_opl_reg(&g_s.opl, 0xA7));
+	fm_synth_silence(&g_s);
+	fm_synth_rhythm(&g_s, false);
+
+	/* additive patch: velocity on both operators, or (flag) the carrier only */
+	static const fm_patch_t add = { { 0x01, 0x01, 0x04, 0x08, 0xF0, 0xF0, 0x00, 0x00, 0, 0, 0x01 } };
+	bk_begin(0);
+	bk_add(0, 10, &add, 0, 0);
+	bk_add(0, 11, &add, 0, 0);
+	g_bk[g_bk_len - 1] = FM_INSTR_CARRIER_LEVEL;
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK &&
+			fm_bank_instr(&st.b, false, 11)->flags == FM_INSTR_CARRIER_LEVEL &&
+			fm_bank_instr(&st.b, false, 10)->flags == 0, "load flags");
+	midi_setup();
+	fm_synth_program(&g_s, 0, NULL);
+	fm_synth_cc(&g_s, 1, 7, 127);
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0xC0, 10, 0);
+	fm_synth_midi(&g_s, 0x90, 60, 64);	/* s_att[64] = 16 steps */
+	CHECK(fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(0, 0)) == 0x04 + 16 &&
+			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(0, 1)) == 0x08 + 16, "additive: both scaled");
+	fm_synth_midi(&g_s, 0xC1, 11, 0);
+	fm_synth_midi(&g_s, 0x91, 60, 64);
+	CHECK(fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 0)) == 0x04 &&
+			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 1)) == 0x08 + 16, "carrier-level flag: %02x",
+			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 0)));
+	fm_synth_midi(&g_s, 0xB1, 7, 64);	/* CC7 too, while held */
+	CHECK(fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 0)) == 0x04 &&
+			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 1)) == 0x08 + 32, "carrier-level flag CC7");
+	fm_synth_silence(&g_s);
 
 	/* a repeated program replaces the earlier entry, in the same pool slot */
 	bk_begin(0);
