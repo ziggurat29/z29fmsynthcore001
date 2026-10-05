@@ -4,7 +4,7 @@
     python tools/midi_send.py --list
 
 Plays formats 0, 1 and 2 (format 2 files, like the Dune II ones, play their
-tracks one after another, as the board's own 'midi play' does). Sends a GM
+tracks one after another, as the board's own 'play midi' does). Sends a GM
 System On first, and all notes off at the end or on ctrl-c. --port picks the
 first output whose name contains NAME (default "FM Synth").
 
