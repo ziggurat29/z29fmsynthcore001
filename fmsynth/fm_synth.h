@@ -71,7 +71,7 @@ typedef struct {
  * the built-in patch for its GM family, a missing drum note borrows the
  * bank's drum of the same type (bass drum 36, snare 38, tom 45 at the note's
  * pitch, cymbal 49, hi-hat 42), else stays silent. */
-typedef struct {
+typedef struct fm_bank {	/* tagged: synth.h forward-declares it */
 	const fm_instr_t *mel;	/* [128] GM programs, or NULL */
 	const fm_instr_t *perc;	/* [FM_PERC_COUNT] GM drum notes from FM_PERC_FIRST, or NULL */
 	const uint8_t *mel_ix;	/* sparse: [128] */
