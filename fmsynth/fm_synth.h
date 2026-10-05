@@ -157,7 +157,14 @@ void fm_synth_rhythm(fm_synth_t *s, bool on);
 /* hit a drum (FM_DRUM_*), velocity 1..127; no-op unless rhythm mode is on */
 void fm_synth_drum(fm_synth_t *s, unsigned drum, unsigned vel);
 
+/* Voices whose envelopes are not silent, so still being rendered. Note that a
+ * patch with a release rate of 0 (bell, among the built-ins) leaves its voice
+ * here for good once keyed off: that is what the chip does, and the level it
+ * holds is the patch's sustain level -- inaudible for bell, audible for a
+ * drone. For "is a note being held", ask fm_synth_keyed(). */
 unsigned fm_synth_active(const fm_synth_t *s);
+/* Voices keyed on now (by a key or the sustain pedal). */
+unsigned fm_synth_keyed(const fm_synth_t *s);
 
 /* Render n (<= FM_BLOCK_MAX) mono samples (vibrato is updated once per call). */
 void fm_synth_render(fm_synth_t *s, int16_t *out, unsigned n);

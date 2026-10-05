@@ -603,6 +603,14 @@ unsigned fm_synth_active(const fm_synth_t *s)
 	return n;
 }
 
+unsigned fm_synth_keyed(const fm_synth_t *s)
+{
+	unsigned n = 0;
+	for (unsigned i = 0; i < s->nvoices; i++)
+		n += s->v[i].keyed ? 1u : 0u;
+	return n;
+}
+
 void fm_synth_render(fm_synth_t *s, int16_t *out, unsigned n)
 {
 	unsigned t;
