@@ -24,7 +24,7 @@ FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
 .PHONY: all test wav patches midi mid dro demo clean
-all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/console_demo
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
@@ -53,6 +53,10 @@ $(BUILD)/test_console: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 $(BUILD)/test_console_min: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) $(CON_MIN) -o $@ ../tests/test_console.c $(CON_SRC)
 
+# TAB completion without paths (as on a build without files)
+$(BUILD)/test_console_nopath: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(CON_INC) -DCONSOLE_CFG_TAB_PATHS=0 -o $@ ../tests/test_console.c $(CON_SRC)
+
 $(BUILD)/test_filestore: ../tests/test_filestore.c $(FS_SRC) $(wildcard $(FS)/*.h) $(STR)/stream.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(FS) -I$(STR) -o $@ ../tests/test_filestore.c $(FS_SRC)
 
@@ -75,7 +79,7 @@ $(BUILD)/test_vfs: ../tests/test_vfs.c $(VFS_SRC) $(wildcard $(VFS)/*.h) $(DISK_
 $(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
 
-test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_path $(BUILD)/test_vfs
+test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_path $(BUILD)/test_vfs
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
 	./$(BUILD)/test_filestore
@@ -84,6 +88,7 @@ test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test
 	./$(BUILD)/test_vfs
 	./$(BUILD)/test_console
 	./$(BUILD)/test_console_min
+	./$(BUILD)/test_console_nopath
 	@# help text stripped: compile check only (the tests assert on help strings)
 	$(CC) $(CFLAGS) $(CON_INC) $(CON_MIN) -DCONSOLE_CFG_HELP_TEXT=0 -fsyntax-only $(CON_SRC)
 
