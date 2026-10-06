@@ -18,7 +18,7 @@ static void apply(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, const fm_ev_t *e)
 		}
 		break;
 	case FM_EV_OPL:
-		fm_opl_write(o, e->a, e->b);
+		fm_opl_write(o, (uint16_t)(e->c ? FM_OPL_BANK1 : 0u) | e->a, e->b);
 		break;
 	case FM_EV_RESET:
 		if (s)

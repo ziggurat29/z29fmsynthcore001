@@ -28,7 +28,13 @@
 extern "C" {
 #endif
 
-#define FM_VOICES FM_OPL_CHANNELS
+/* The MIDI voice pool stays in the first register bank even on an OPL3 build:
+ * using the second bank's channels needs OPL3 instruments (4-op patches, a
+ * chip field in .fmb) and a voice allocator that copes with a channel count
+ * that changes with the 4-op mask -- all of that is the instrument phase, not
+ * the capture-playback one. Raw register writes (.dro, `opl w`) reach all 18
+ * channels regardless; this only bounds fm_synth's own allocation. */
+#define FM_VOICES FM_OPL_CHANNELS_BANK
 #define FM_CHANNELS 16
 #define FM_DRUM_CHAN 9		/* MIDI channel 10 */
 

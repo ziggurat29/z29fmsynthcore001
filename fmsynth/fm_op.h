@@ -42,29 +42,6 @@ static inline int32_t fm_sin_atten(uint32_t phase10, uint32_t atten)
 	return (phase10 & 0x200u) ? -mag : mag;       /* 2nd half is negative */
 }
 
-/* OPL2 waveforms (WS register): 0 sine, 1 half sine (negative half silent),
- * 2 abs sine, 3 quarter sine (rising quarters only, "pulse sine") */
-static inline int32_t fm_wave_atten(uint32_t phase10, uint32_t atten, unsigned wave)
-{
-	switch (wave & 3u) {
-	case 1:
-		if (phase10 & 0x200u)
-			return 0;
-		break;
-	case 2:
-		phase10 &= 0x1FFu;
-		break;
-	case 3:
-		if (phase10 & 0x100u)
-			return 0;
-		phase10 &= 0xFFu;
-		break;
-	default:
-		break;
-	}
-	return fm_sin_atten(phase10, atten);
-}
-
 /* advance one sample; pm = phase modulation in 10-bit phase units */
 static inline int32_t fm_op_step(fm_op_t *op, int32_t pm)
 {

@@ -21,7 +21,7 @@ extern "C" {
 
 enum {
 	FM_EV_MIDI,	/* a = status, b, c = data (fm_synth_midi) */
-	FM_EV_OPL,	/* a = register, b = value (fm_opl_write) */
+	FM_EV_OPL,	/* a = register, b = value, c = register bank (fm_opl_write) */
 	FM_EV_RESET,	/* fm_synth_reset (GM System On / GS Reset) */
 	FM_EV_ALL_OFF,	/* fm_synth_all_off (a loop jump) */
 	FM_EV_END,	/* end of the song (after its wait) */

@@ -1203,6 +1203,377 @@ static void test_dro(void)
 	CHECK(peak_of(buf + FS + FS / 10, FS / 10) == 0, "sound after key off");
 }
 
+#if FM_OPL3
+/* ---- OPL3: waveforms, 4-op routing, panning, pair pitch ----
+ *
+ * These exercise what no capture we have does: waves 6 and 7, the four 4-op
+ * algorithms, the panning weights, and a pair's shared pitch. The Dune AGD
+ * capture touches wave 7 three times and never uses OPL3 rhythm or two of the
+ * six 4-op pairs, so shape tests here are worth more than more game music.
+ */
+
+/* op1..op4 of the pair whose first channel is c, as full 9-bit addresses */
+static void pair_offs(unsigned c, unsigned off[4])
+{
+	unsigned b0 = fm_opl_chan_bank(c), b1 = fm_opl_chan_bank(c + 3u);
+
+	off[0] = b0 + fm_opl_slot_off(c, 0);
+	off[1] = b0 + fm_opl_slot_off(c, 1);
+	off[2] = b1 + fm_opl_slot_off(c + 3u, 0);
+	off[3] = b1 + fm_opl_slot_off(c + 3u, 1);
+}
+
+/* a channel's own register index (0xA0/0xB0/0xC0 are added to this) */
+static unsigned chan_ix(unsigned c)
+{
+	return fm_opl_chan_bank(c) + c % FM_OPL_CHANNELS_BANK;
+}
+
+/* op1..op4 of the ch0 + ch3 pair, as register offsets */
+static const unsigned s_4op_off[4] = { 0x00, 0x03, 0x08, 0x0B };
+
+/* One 2-op ADDITIVE voice on channel c: the modulator is held at the quietest
+ * TL, so what reaches the mix is the carrier's own waveform, unmodulated. */
+static void opl3_voice(fm_opl_t *o, unsigned c, unsigned wave, unsigned pan)
+{
+	unsigned bank = fm_opl_chan_bank(c), r = bank + c % FM_OPL_CHANNELS_BANK;
+	unsigned m = bank + fm_opl_slot_off(c, 0), cc = bank + fm_opl_slot_off(c, 1);
+
+	fm_opl_write(o, 0x20 + m, 0x21);	/* EGT hold, MULT 1 */
+	fm_opl_write(o, 0x20 + cc, 0x21);
+	fm_opl_write(o, 0x40 + m, 0x3F);	/* modulator: quietest TL */
+	fm_opl_write(o, 0x40 + cc, 0x00);
+	fm_opl_write(o, 0x60 + m, 0xF0);	/* AR 15, DR 0 */
+	fm_opl_write(o, 0x60 + cc, 0xF0);
+	fm_opl_write(o, 0x80 + m, 0x0F);	/* SL 0, RR 15 */
+	fm_opl_write(o, 0x80 + cc, 0x0F);
+	fm_opl_write(o, 0xE0 + m, 0x00);
+	fm_opl_write(o, 0xE0 + cc, (uint8_t)wave);
+	fm_opl_write(o, 0xC0 + r, (uint8_t)((pan << 4) | 0x01u));	/* additive, FB 0 */
+	fm_opl_write(o, 0xA0 + r, 0x44);
+	fm_opl_write(o, 0xB0 + r, 0x20u | (4u << 2) | 0x01u);		/* fnum 0x144, block 4 */
+}
+
+/* shape of a steady waveform: how much sits near zero, near full, and whether
+ * it ever goes negative (which is the sign mask doing its job) */
+static void wave_shape(const int16_t *x, unsigned n, double *zfrac, int *neg, double *full)
+{
+	int p = peak_of(x, n);
+	unsigned z = 0, f = 0;
+
+	*neg = 0;
+	for (unsigned i = 0; i < n; i++) {
+		if (abs(x[i]) <= p / 32) z++;
+		if (abs(x[i]) >= p * 7 / 8) f++;
+		if (x[i] < -p / 8) *neg = 1;
+	}
+	*zfrac = (double)z / n;
+	*full = (double)f / n;
+}
+
+static void test_opl3_waves(void)
+{
+	/* 0 sine, 1 half, 2 abs, 3 quarter, then OPL3's own: 4 and 5 are 0 and 2
+	 * at double speed and silent through the second half, 6 is a square and
+	 * 7 an exponential sawtooth. */
+	static const struct { const char *name; double zlo, zhi; int neg; double flo, fhi; } w[8] = {
+		/* a sine sits above 7/8 of peak for 2*(119-61)/360 = 0.32 of the time */
+		{ "sine",     0.00, 0.15, 1, 0.20, 0.40 },
+		{ "half",     0.42, 0.68, 0, 0.00, 0.30 },
+		{ "abs",      0.00, 0.15, 0, 0.00, 0.40 },
+		{ "quarter",  0.42, 0.75, 0, 0.00, 0.30 },
+		{ "dbl sine", 0.42, 0.68, 1, 0.00, 0.30 },
+		{ "dbl abs",  0.42, 0.68, 0, 0.00, 0.30 },
+		{ "square",   0.00, 0.10, 1, 0.80, 1.01 },
+		{ "saw",      0.20, 0.85, 1, 0.00, 0.30 },
+	};
+	static int16_t buf[FS / 10];
+	const unsigned n = sizeof buf / sizeof buf[0], skip = 400;
+	double z5on, z5off;
+
+	for (unsigned k = 0; k < 8; k++) {
+		double zf, fl;
+		int neg;
+
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+		opl3_voice(&g_o, 0, k, 3);
+		render_opl(&g_o, buf, n);
+		wave_shape(buf + skip, n - skip, &zf, &neg, &fl);
+		printf("  wave %u %-9s near-zero %.2f, goes negative %d, near-full %.2f\n",
+				k, w[k].name, zf, neg, fl);
+		CHECK(zf >= w[k].zlo && zf <= w[k].zhi, "wave %u (%s) near-zero %.3f",
+				k, w[k].name, zf);
+		CHECK(neg == w[k].neg, "wave %u (%s) negative %d, want %d",
+				k, w[k].name, neg, w[k].neg);
+		CHECK(fl >= w[k].flo && fl <= w[k].fhi, "wave %u (%s) near-full %.3f",
+				k, w[k].name, fl);
+	}
+
+	/* the select is 3 bits only while NEW is set; without it, and with WSE on,
+	 * wave 5 must fold onto wave 1 */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_write(&g_o, 0x01, 0x20);		/* WSE */
+	opl3_voice(&g_o, 0, 5, 3);
+	render_opl(&g_o, buf, n);
+	{
+		int neg;
+		double fl;
+		wave_shape(buf + skip, n - skip, &z5off, &neg, &fl);
+		CHECK(neg == 0, "folded wave 5 should not go negative");
+	}
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_write(&g_o, 0x01, 0x20);
+	opl3_voice(&g_o, 0, 1, 3);
+	render_opl(&g_o, buf, n);
+	{
+		int neg;
+		double fl;
+		wave_shape(buf + skip, n - skip, &z5on, &neg, &fl);
+	}
+	printf("  NEW off: wave 5 folds to wave 1 (near-zero %.2f vs %.2f)\n", z5off, z5on);
+	CHECK(fabs(z5off - z5on) < 0.03, "wave 5 did not fold onto 1 without NEW");
+}
+
+/* the ch0 + ch3 pair, all four operators at full, keyed from ch0 */
+static void opl3_4op_setup(fm_opl_t *o, unsigned alg)
+{
+	fm_opl_init(o, FS_Q8);
+	fm_opl_write(o, FM_OPL_R_NEW, 0x01);
+	fm_opl_write(o, FM_OPL_R_4OP, 0x01);		/* weld ch0 to ch3 */
+	for (unsigned j = 0; j < 4; j++) {
+		fm_opl_write(o, 0x20 + s_4op_off[j], 0x21);
+		fm_opl_write(o, 0x40 + s_4op_off[j], 0x00);
+		fm_opl_write(o, 0x60 + s_4op_off[j], 0xF0);
+		fm_opl_write(o, 0x80 + s_4op_off[j], 0x0F);
+		fm_opl_write(o, 0xE0 + s_4op_off[j], 0x00);
+	}
+	fm_opl_write(o, 0xC0, (uint8_t)(0x30u | ((alg >> 1) & 1u)));	/* pan both + CNT of ch0 */
+	fm_opl_write(o, 0xC3, (uint8_t)(0x30u | (alg & 1u)));		/* CNT of the partner */
+	fm_opl_write(o, 0xA0, 0x44);
+	fm_opl_write(o, 0xB0, 0x20u | (4u << 2) | 0x01u);		/* keys all four */
+}
+
+static void test_opl3_4op(void)
+{
+	/* which of op1..op4 reach the output, per algorithm (bit 0 = op1) */
+	static const unsigned heard[4] = { 0x8u, 0xAu, 0x9u, 0xDu };
+	static int16_t buf[FS / 20];
+	const unsigned n = sizeof buf / sizeof buf[0];
+
+	for (unsigned alg = 0; alg < 4; alg++) {
+		int ref, no_out, no_mod;
+
+		opl3_4op_setup(&g_o, alg);
+		render_opl(&g_o, buf, n);
+		ref = peak_of(buf, n);
+
+		/* muting every operator the algorithm sends to the output must
+		 * silence the voice */
+		opl3_4op_setup(&g_o, alg);
+		for (unsigned j = 0; j < 4; j++)
+			if ((heard[alg] >> j) & 1u)
+				fm_opl_write(&g_o, 0x40 + s_4op_off[j], 0x3F);
+		render_opl(&g_o, buf, n);
+		no_out = peak_of(buf, n);
+
+		/* muting only the operators that modulate must NOT silence it */
+		opl3_4op_setup(&g_o, alg);
+		for (unsigned j = 0; j < 4; j++)
+			if (!((heard[alg] >> j) & 1u))
+				fm_opl_write(&g_o, 0x40 + s_4op_off[j], 0x3F);
+		render_opl(&g_o, buf, n);
+		no_mod = peak_of(buf, n);
+
+		printf("  alg %u (CNT %u/%u): peak %5d, outputs muted %4d, modulators muted %5d\n",
+				alg, (alg >> 1) & 1u, alg & 1u, ref, no_out, no_mod);
+		CHECK(ref > 1000, "4-op alg %u is silent (peak %d)", alg, ref);
+		CHECK(no_out * 10 < ref, "alg %u: muting its outputs left %d of %d",
+				alg, no_out, ref);
+		CHECK(no_mod * 10 > ref * 3, "alg %u: muting its modulators left only %d of %d",
+				alg, no_mod, ref);
+	}
+}
+
+static void test_opl3_pan(void)
+{
+	static int16_t buf[FS / 20];
+	const unsigned n = sizeof buf / sizeof buf[0];
+	int p[4], q1, q3;
+
+	for (unsigned pan = 0; pan < 4; pan++) {
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+		opl3_voice(&g_o, 0, 0, pan);
+		render_opl(&g_o, buf, n);
+		p[pan] = peak_of(buf, n);
+	}
+	printf("  pan: neither %d, left %d, right %d, both %d\n", p[0], p[1], p[2], p[3]);
+	CHECK(p[3] > 1000, "pan both: silent (peak %d)", p[3]);
+	CHECK(p[0] * 50 < p[3], "a channel routed to neither side must be silent: %d of %d",
+			p[0], p[3]);
+	CHECK(p[1] == p[2], "left-only %d and right-only %d must weigh the same", p[1], p[2]);
+	CHECK(p[1] * 2 > p[3] * 9 / 10 && p[1] * 2 < p[3] * 11 / 10,
+			"one-sided should be half of both: %d vs %d", p[1], p[3]);
+
+	/* with NEW off the panning bits do not exist, so they change nothing */
+	fm_opl_init(&g_o, FS_Q8);
+	opl3_voice(&g_o, 0, 0, 1);
+	render_opl(&g_o, buf, n);
+	q1 = peak_of(buf, n);
+	fm_opl_init(&g_o, FS_Q8);
+	opl3_voice(&g_o, 0, 0, 3);
+	render_opl(&g_o, buf, n);
+	q3 = peak_of(buf, n);
+	printf("  NEW off: one-sided %d, both %d (must match)\n", q1, q3);
+	CHECK(q1 == q3, "with NEW off panning must be ignored (%d vs %d)", q1, q3);
+}
+
+/* All six 4-op pairs: bits 0-2 are ch0+3, ch1+4, ch2+5 in the first bank, bits
+ * 3-5 the same three in the second. The Dune capture only ever sets bits 0-3,
+ * so bits 4 and 5 (ch10+13, ch11+14) are untested by any file we have. */
+static void test_opl3_4op_pairs(void)
+{
+	static const unsigned first[6] = { 0u, 1u, 2u, 9u, 10u, 11u };
+	static int16_t buf[FS / 20];
+	const unsigned n = sizeof buf / sizeof buf[0];
+
+	for (unsigned b = 0; b < 6; b++) {
+		unsigned c = first[b], off[4];
+		int ref, muted;
+
+		pair_offs(c, off);
+		for (unsigned pass = 0; pass < 2; pass++) {
+			fm_opl_init(&g_o, FS_Q8);
+			fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+			fm_opl_write(&g_o, FM_OPL_R_4OP, (uint8_t)(1u << b));
+			for (unsigned j = 0; j < 4; j++) {
+				/* 0x20 + off: without the 0x20 this writes 0x104
+				 * for the ch10 pair, i.e. the 4-op mask itself */
+				fm_opl_write(&g_o, 0x20 + off[j], 0x21);
+				fm_opl_write(&g_o, 0x40 + off[j], 0x00);
+				fm_opl_write(&g_o, 0x60 + off[j], 0xF0);
+				fm_opl_write(&g_o, 0x80 + off[j], 0x0F);
+				fm_opl_write(&g_o, 0xE0 + off[j], 0x00);
+			}
+			/* alg 0: 1 -> 2 -> 3 -> 4, so only op4 is heard */
+			fm_opl_write(&g_o, 0xC0 + chan_ix(c), 0x30);
+			fm_opl_write(&g_o, 0xC0 + chan_ix(c + 3u), 0x30);
+			if (pass)
+				fm_opl_write(&g_o, 0x40 + off[3], 0x3F);	/* mute op4 */
+			fm_opl_write(&g_o, 0xA0 + chan_ix(c), 0x44);
+			fm_opl_write(&g_o, 0xB0 + chan_ix(c), 0x20u | (4u << 2) | 0x01u);
+			render_opl(&g_o, buf, n);
+			if (pass)
+				muted = peak_of(buf, n);
+			else
+				ref = peak_of(buf, n);
+		}
+		printf("  0x104 bit %u (ch%u + ch%u): peak %5d, op4 muted %4d\n",
+				b, c, c + 3u, ref, muted);
+		CHECK(ref > 1000, "4-op pair on bit %u (ch%u+ch%u) is silent", b, c, c + 3u);
+		CHECK(muted * 10 < ref, "pair on bit %u: muting op4 left %d of %d",
+				b, muted, ref);
+	}
+}
+
+/* 0x20 + off is what the loop above writes first; keep the intent readable */
+static void test_opl3_rhythm(void)
+{
+	static int16_t buf[FS / 10];
+	const unsigned n = sizeof buf / sizeof buf[0];
+	int quiet, hit, panned, bank1, bd_hi;
+
+	/* rhythm mode with NEW set: the drum section is in the first bank only */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON);
+	{
+		unsigned hh = fm_opl_slot_off(7, 0);
+		fm_opl_write(&g_o, 0x20 + hh, 0x01);		/* MULT 1, no EGT */
+		fm_opl_write(&g_o, 0x40 + hh, 0x00);
+		fm_opl_write(&g_o, 0x60 + hh, 0xF8);		/* AR 15, DR 8 */
+		fm_opl_write(&g_o, 0x80 + hh, 0x0F);		/* SL 0, RR 15 */
+		fm_opl_write(&g_o, 0xC7, 0x30);			/* channel 7: both sides */
+		fm_opl_write(&g_o, 0xA7, 0x20);
+		fm_opl_write(&g_o, 0xB7, 0x05);
+	}
+	render_opl(&g_o, buf, n);
+	quiet = peak_of(buf, n);
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON | FM_RHY_HH);	/* hit the hi-hat */
+	render_opl(&g_o, buf, n);
+	hit = peak_of(buf, n);
+
+	/* the same hit with channel 7 routed to one side only: half the level,
+	 * which also proves the drum section is not skipping pan_atten() */
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON);
+	fm_opl_write(&g_o, 0xC7, 0x10);			/* left only */
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON | FM_RHY_HH);
+	render_opl(&g_o, buf, n);
+	panned = peak_of(buf, n);
+
+	printf("  rhythm with NEW: idle %d, hi-hat %d, hi-hat panned one side %d\n",
+			quiet, hit, panned);
+	CHECK(quiet * 20 < hit, "rhythm: nothing before the hit? idle %d vs hit %d", quiet, hit);
+	CHECK(hit > 1000, "rhythm hi-hat silent with NEW set (peak %d)", hit);
+	CHECK(panned * 2 > hit * 8 / 10 && panned * 2 < hit * 12 / 10,
+			"a one-sided drum should be half as loud: %d vs %d", panned, hit);
+
+	/* rhythm must not disturb the second bank: a melodic voice on ch9 still
+	 * sounds while the drum section is on */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON);
+	opl3_voice(&g_o, 9, 0, 3);
+	render_opl(&g_o, buf, n);
+	bank1 = peak_of(buf, n);
+	CHECK(bank1 > 1000, "second-bank channel went silent in rhythm mode (peak %d)", bank1);
+
+	/* there is one drum section, in the first bank: 0x1BD is not a second one */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+	fm_opl_write(&g_o, FM_OPL_BANK1 + 0xBD, FM_RHY_ON | FM_RHY_BD | FM_RHY_HH);
+	render_opl(&g_o, buf, n);
+	bd_hi = peak_of(buf, n);
+	printf("  second bank 0x1BD ignored: peak %d; ch9 melodic under rhythm: %d\n",
+			bd_hi, bank1);
+	CHECK(bd_hi == 0, "0x1BD must not start a second drum section (peak %d)", bd_hi);
+	CHECK(!fm_opl_reg(&g_o, 0xBD), "0x1BD must not alias the first bank's 0xBD");
+}
+
+static void test_opl3_pair_pitch(void)
+{
+	static int16_t buf[FS];
+	double want = 324.0 * 49716.0 / 65536.0;	/* fnum 0x144, block 4 */
+	double paired, broken;
+
+	/* alg 0 sends only op4 to the output; mute op1..op3 so it is a clean sine.
+	 * The partner asks for twice the pitch and must be ignored while welded. */
+	opl3_4op_setup(&g_o, 0);
+	fm_opl_write(&g_o, 0xA3, 0x44);
+	fm_opl_write(&g_o, 0xB3, 0x20u | (5u << 2) | 0x01u);
+	for (unsigned j = 0; j < 3; j++)
+		fm_opl_write(&g_o, 0x40 + s_4op_off[j], 0x3F);
+	render_opl(&g_o, buf, FS);
+	paired = pitch(buf + FS / 4, FS / 2);
+
+	/* break the pair: the partner's own pitch registers come back */
+	fm_opl_write(&g_o, FM_OPL_R_4OP, 0x00);
+	fm_opl_write(&g_o, 0x48, 0x3F);			/* its modulator quiet */
+	fm_opl_write(&g_o, 0x4B, 0x00);			/* its carrier at full */
+	fm_opl_write(&g_o, 0xC3, 0x30);			/* pan both, FM */
+	fm_opl_write(&g_o, 0xB3, 0x20u | (5u << 2) | 0x01u);
+	render_opl(&g_o, buf, FS);
+	broken = pitch(buf + FS / 4, FS / 2);
+
+	printf("  paired: %.1f Hz (want %.1f, partner asked %.1f); unpaired: %.1f Hz\n",
+			paired, want, want * 2.0, broken);
+	CHECK(fabs(paired - want) < 3.0, "a pair must run at its FIRST channel's pitch: %.1f", paired);
+	CHECK(fabs(broken - want * 2.0) < 6.0,
+			"breaking a pair must restore the partner's own pitch: %.1f", broken);
+}
+#endif /* FM_OPL3 */
+
 int main(void)
 {
 	printf("test_env_times\n");   test_env_times();
@@ -1214,6 +1585,14 @@ int main(void)
 	printf("test_opl_regs\n");    test_opl_regs();
 	printf("test_rhythm\n");      test_rhythm();
 	printf("test_dro\n");         test_dro();
+#if FM_OPL3
+	printf("test_opl3_waves\n");      test_opl3_waves();
+	printf("test_opl3_4op\n");        test_opl3_4op();
+	printf("test_opl3_4op_pairs\n");  test_opl3_4op_pairs();
+	printf("test_opl3_rhythm\n");     test_opl3_rhythm();
+	printf("test_opl3_pan\n");        test_opl3_pan();
+	printf("test_opl3_pair_pitch\n"); test_opl3_pair_pitch();
+#endif
 	printf("test_pitch_q8\n");    test_pitch_q8();
 	printf("test_bend\n");        test_bend();
 	printf("test_volume\n");      test_volume();

@@ -5,7 +5,10 @@
 FM      := ../fw/core/fmsynth
 BUILD   := build
 CC      ?= gcc
-CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -I$(FM)
+# the host harness builds the synth core with OPL3 in, like the BlackPill;
+# FM_OPL3=0 checks the OPL2-only build (what the BluePill gets)
+FM_OPL3 ?= 1
+CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -I$(FM)
 FM_SRC  := $(wildcard $(FM)/*.c)
 STR     := ../fw/core/stream
 CON     := ../fw/core/console

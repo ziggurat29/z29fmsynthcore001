@@ -10,6 +10,13 @@
  * Registers implemented: 0x01 (WSE), 0x08 (NTS), 0x20-0x35, 0x40-0x55,
  * 0x60-0x75, 0x80-0x95, 0xA0-0xA8, 0xB0-0xB8, 0xBD, 0xC0-0xC8, 0xE0-0xF5.
  * Timers (0x02-0x04) and CSM are ignored.
+ *
+ * With FM_OPL3=1 the second register bank (0x100-0x1FF) and its 9 channels
+ * exist too, enabled by NEW (0x105 bit 0) as on a YMF262. NOT YET DONE there:
+ * 4-operator mode (0x104 is stored and otherwise ignored, so a 4-op pair plays
+ * as the first of its two channels), the OPL3-only waveforms 4-7 (the waveform
+ * select stays 2 bits, so 4-7 fold onto 0-3) and stereo (0xC0 bits 4/5 are
+ * ignored; everything mixes to mono).
  */
 #ifndef FM_OPL_H
 #define FM_OPL_H
@@ -22,8 +29,30 @@
 extern "C" {
 #endif
 
+/* OPL3 (YMF262) support is build-gated: it doubles the channels and the
+ * register file, which the F103 has no flash for. FM_OPL3=0 is bit-for-bit the
+ * old OPL2 core. */
+#ifndef FM_OPL3
+#define FM_OPL3 0
+#endif
+
+/* channels in one register bank; the second bank (OPL3) adds another 9 */
+#define FM_OPL_CHANNELS_BANK 9u
+
+#if FM_OPL3
+#define FM_OPL_CHANNELS 18
+#define FM_OPL_REGS 512u	/* two banks: reg 0x000-0x1FF */
+#else
 #define FM_OPL_CHANNELS 9
+#define FM_OPL_REGS 256u
+#endif
+
 #define FM_OPL_CLOCK_HZ 49716u	/* chip sample rate: 3.579545 MHz / 72 */
+
+/* OPL3 register addresses are 9-bit: bank 1 is 0x100 + the OPL2 register. */
+#define FM_OPL_BANK1 0x100u
+#define FM_OPL_R_4OP 0x104u	/* bank 1: 4-operator pair mask (bits 0-5) */
+#define FM_OPL_R_NEW 0x105u	/* bank 1: bit 0 = NEW, enables OPL3 */
 
 #ifndef FM_BLOCK_MAX
 #define FM_BLOCK_MAX 128	/* largest render() block */
@@ -39,6 +68,22 @@ extern "C" {
 enum { FM_RHY_HH = 0x01, FM_RHY_TC = 0x02, FM_RHY_TOM = 0x04, FM_RHY_SD = 0x08, FM_RHY_BD = 0x10,
 	FM_RHY_ON = 0x20 };
 
+/* Where an operator's log-domain magnitude comes from. The OPL2 waveforms are
+ * all the sine table read through phase masks; OPL3 adds two that are not. */
+enum {
+	FM_W_SIN,	/* waves 0-5: the sine table at the masked phase */
+	FM_W_FLAT,	/* wave 6: constant full magnitude (a square wave) */
+	FM_W_SAW,	/* wave 7: attenuation ramps with phase (log sawtooth) */
+};
+
+/* Wave 7's ramp, in the operator's 1/256-octave attenuation units: silence is
+ * FM_ATTEN_SILENT = 3072, reached over the 512 phase steps of each half, so
+ * 3072 / 512 = 6 units per step. (Nuked-OPL3 shifts by 3 in its own, different
+ * units; this is the same shape scaled to ours.) */
+#ifndef FM_SAW_SLOPE
+#define FM_SAW_SLOPE 6u
+#endif
+
 typedef struct {
 	uint32_t phase;
 	uint32_t inc;		/* from F-number, block and MULT (no vibrato) */
@@ -46,6 +91,8 @@ typedef struct {
 	uint16_t atten;		/* TL + KSL, 0.1875 dB units */
 	uint16_t zmask, mmask, smask;	/* waveform as phase-bit masks: zero, mirror, sign */
 	uint8_t key;		/* bit 0: channel key (0xB0), bit 1: rhythm key (0xBD) */
+	uint8_t dsh;		/* 1 = read the phase doubled (OPL3 waves 4, 5) */
+	uint8_t wmode;		/* FM_W_*: these two land in existing padding */
 } fm_slot_t;
 
 typedef struct {
@@ -65,7 +112,7 @@ typedef struct {
 	uint16_t trem_cnt;	/* chip samples, 0 .. 210 * 64 - 1 */
 	uint16_t vib_cnt;	/* chip samples, 0 .. 8191 */
 	uint32_t noise;		/* 23-bit LFSR (rhythm mode) */
-	uint8_t reg[256];	/* last value written to each register */
+	uint8_t reg[FM_OPL_REGS];	/* last value written to each register */
 	fm_chan_t ch[FM_OPL_CHANNELS];
 	int32_t mix[FM_BLOCK_MAX];
 	int32_t modbuf[FM_BLOCK_MAX];	/* modulator output, one channel at a time */
@@ -74,11 +121,42 @@ typedef struct {
 /* All registers 0, all channels silent. */
 void fm_opl_init(fm_opl_t *o, uint32_t fs_q8);
 
-void fm_opl_write(fm_opl_t *o, uint8_t reg, uint8_t val);
+/* Write a 9-bit register address (0x000-0x0FF first bank, 0x100-0x1FF second).
+ * An address this build has no bank for is ignored. */
+void fm_opl_write(fm_opl_t *o, uint16_t reg, uint8_t val);
 
-static inline uint8_t fm_opl_reg(const fm_opl_t *o, uint8_t reg)
+static inline uint8_t fm_opl_reg(const fm_opl_t *o, uint16_t reg)
 {
-	return o->reg[reg];
+	return reg < FM_OPL_REGS ? o->reg[reg] : 0u;
+}
+
+/* OPL3 mode on? (NEW, bank 1 register 0x05 bit 0.) While it is off the chip is
+ * OPL2: the second bank's channels do not play, as on real hardware. */
+static inline bool fm_opl_opl3(const fm_opl_t *o)
+{
+#if FM_OPL3
+	return (o->reg[FM_OPL_R_NEW] & 1u) != 0;
+#else
+	(void)o;
+	return false;
+#endif
+}
+
+/* channels this chip is playing now: 9, or 18 once NEW is set */
+static inline unsigned fm_opl_channels(const fm_opl_t *o)
+{
+	return fm_opl_opl3(o) ? FM_OPL_CHANNELS : (unsigned)FM_OPL_CHANNELS_BANK;
+}
+
+/* 0x000 or 0x100: which register bank a channel's registers live in */
+static inline uint16_t fm_opl_chan_bank(unsigned ch)
+{
+#if FM_OPL3
+	return ch >= FM_OPL_CHANNELS_BANK ? FM_OPL_BANK1 : 0u;
+#else
+	(void)ch;
+	return 0u;
+#endif
 }
 
 /* cut every envelope to silence now (registers unchanged) */
@@ -90,10 +168,16 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned ch);
 /* Render n (<= FM_BLOCK_MAX) mono samples. */
 void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n);
 
-/* register offset of a channel's operator (0 mod, 1 car), for 0x20/0x40/0x60/0x80/0xE0 */
+/* Register offset of a channel's operator (0 mod, 1 car) WITHIN ITS BANK, for
+ * 0x20/0x40/0x60/0x80/0xE0. Add fm_opl_chan_bank(ch) for the full address. */
 static inline uint8_t fm_opl_slot_off(unsigned ch, unsigned op)
 {
-	return (uint8_t)((ch / 3u) * 8u + ch % 3u + op * 3u);
+#if FM_OPL3
+	unsigned c = ch % FM_OPL_CHANNELS_BANK;
+#else
+	unsigned c = ch;
+#endif
+	return (uint8_t)((c / 3u) * 8u + c % 3u + op * 3u);
 }
 
 /* block and F-number for a frequency (Q8 Hz), best resolution (F-number 512..1023) */

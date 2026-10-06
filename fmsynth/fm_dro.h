@@ -10,7 +10,14 @@
  * u8 compression (0), u8 short-delay code, u8 long-delay code, u8 codemap
  * length, codemap (code -> register); then (code, value) pairs. Short delay:
  * value + 1 ms; long: (value + 1) * 256 ms. Code bit 7 = second chip / OPL3
- * high bank (not supported: skipped and counted).
+ * high bank: played as the second register bank where the build has one
+ * (FM_OPL3), else skipped and counted in `skipped`.
+ *
+ * The hardware byte is checked on open: dual OPL2 (1) is refused, because its
+ * second chip is hard-panned and has neither NEW nor 4-op, so playing it as an
+ * OPL3 would be wrong rather than approximate. OPL3 (2) always opens -- the
+ * caller sees `hw` and can say it will play degraded, which is kinder than
+ * refusing a capture that may never touch the second bank at all.
  */
 #ifndef FM_DRO_H
 #define FM_DRO_H
@@ -31,7 +38,11 @@ enum {
 	FM_DRO_E_VERSION = -2,	/* not v2.0 (v1 not supported) */
 	FM_DRO_E_FORMAT = -3,	/* compressed or non-interleaved */
 	FM_DRO_E_SHORT = -4,	/* truncated, or unreadable */
+	FM_DRO_E_CHIP = -5,	/* for a chip we cannot play at all (dual OPL2) */
 };
+
+/* chip the capture is for, from the header byte: a name for messages */
+const char *fm_dro_chip_name(unsigned hw);
 
 typedef struct {
 	fm_src_t *src;
@@ -50,6 +61,14 @@ typedef struct {
 	fm_win_t win;		/* unused for a memory source */
 	fm_evplay_t play;	/* fm_dro_render */
 } fm_dro_t;
+
+/* True if this build can play every register the capture may write. False
+ * means it still plays, but writes to the second bank are dropped (counted in
+ * `skipped`), so the caller should say so. */
+static inline bool fm_dro_chip_full(const fm_dro_t *d)
+{
+	return FM_OPL3 || d->hw == 0u;
+}
 
 /* Parse the header of a DRO from a source (which must stay valid while it
  * plays); FM_DRO_OK or FM_DRO_E_*. */

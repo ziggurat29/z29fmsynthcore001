@@ -17,6 +17,11 @@ static int open_common(fm_dro_t *d, uint32_t fs_q8)
 		return FM_DRO_E_VERSION;
 	if (h[21] != 0u || h[22] != 0u)
 		return FM_DRO_E_FORMAT;
+	/* dual OPL2 (1) is two chips hard-panned left/right, with no NEW bit and
+	 * no 4-op: nothing we can honestly render, so refuse rather than guess.
+	 * Anything above OPL3 (2) is a header we do not understand. */
+	if (h[20] == 1u || h[20] > 2u)
+		return FM_DRO_E_CHIP;
 	d->npairs = rd32(h + 12);
 	d->length_ms = rd32(h + 16);
 	d->hw = h[20];
@@ -30,6 +35,11 @@ static int open_common(fm_dro_t *d, uint32_t fs_q8)
 	d->pairs = hdr;
 	d->fs_q8 = fs_q8;
 	return FM_DRO_OK;
+}
+
+const char *fm_dro_chip_name(unsigned hw)
+{
+	return hw == 0u ? "OPL2" : hw == 1u ? "dual OPL2" : hw == 2u ? "OPL3" : "unknown";
 }
 
 int fm_dro_open_src(fm_dro_t *d, fm_src_t *src, uint32_t fs_q8)
@@ -77,13 +87,20 @@ void fm_dro_next(fm_dro_t *d, fm_ev_t *ev)
 		else if (c == d->long_code)
 			ms = ((uint32_t)v + 1u) << 8;
 		else {
-			if ((c & 0x80) || (c & 0x7F) >= d->codemap_len) {
+			/* Code bit 7 selects the second register bank; the low bits
+			 * index the codemap. Honour the bank only where the capture
+			 * says it is an OPL3 AND this build has that bank: a bit-7
+			 * code in a capture headed OPL2 is not a register we can
+			 * place, so it counts as dropped like any other. */
+			if ((c & 0x7F) >= d->codemap_len
+					|| ((c & 0x80) && !(FM_OPL3 && d->hw == 2u))) {
 				d->skipped++;
 				continue;
 			}
 			ev->type = FM_EV_OPL;
-			ev->a = d->codemap[c];
+			ev->a = d->codemap[c & 0x7F];
 			ev->b = (uint8_t)v;
+			ev->c = (uint8_t)((c & 0x80) ? 1u : 0u);
 			break;
 		}
 		/* ms -> frames, keeping the remainder so long songs don't drift */
