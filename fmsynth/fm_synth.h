@@ -3,7 +3,7 @@
  * A General MIDI style front end: 16 channels with program, volume (CC7),
  * expression (CC11), pitch bend (range by RPN 0), modulation (CC1, vibrato),
  * sustain pedal (CC64), mono / poly mode (CC126 / CC127) and pan (CC10, kept
- * but unused: the output is mono).
+ * but unused: MIDI voices play centred, even when the output is stereo).
  * Notes go to the 9 OPL channels with stealing, played by writing OPL
  * registers the way a period AdLib driver would. Channel 10 (index 9) plays
  * drums: by default through OPL rhythm mode (5 drum sounds, leaving 6
@@ -172,7 +172,8 @@ unsigned fm_synth_active(const fm_synth_t *s);
 /* Voices keyed on now (by a key or the sustain pedal). */
 unsigned fm_synth_keyed(const fm_synth_t *s);
 
-/* Render n (<= FM_BLOCK_MAX) mono samples (vibrato is updated once per call). */
+/* Render n (<= FM_BLOCK_MAX) frames, mono or stereo as fm_opl_render
+ * (vibrato is updated once per call). */
 void fm_synth_render(fm_synth_t *s, int16_t *out, unsigned n);
 
 /* Q8 Hz of a MIDI note (equal temperament, A4 = 440) */

@@ -1572,6 +1572,174 @@ static void test_opl3_pair_pitch(void)
 	CHECK(fabs(broken - want * 2.0) < 6.0,
 			"breaking a pair must restore the partner's own pitch: %.1f", broken);
 }
+
+/* ---- stereo output (fm_opl_stereo) ---- */
+
+/* peak of one side of an interleaved stereo buffer of n frames */
+static int peak_side(const int16_t *x, unsigned n, unsigned side)
+{
+	int p = 0;
+	for (unsigned i = 0; i < n; i++)
+		if (abs(x[2 * i + side]) > p) p = abs(x[2 * i + side]);
+	return p;
+}
+
+static void render_opl_st(fm_opl_t *o, int16_t *buf, unsigned n)
+{
+	for (unsigned i = 0; i < n; i += FM_BLOCK_MAX)
+		fm_opl_render(o, buf + 2 * i, n - i < FM_BLOCK_MAX ? n - i : FM_BLOCK_MAX);
+}
+
+static fm_opl_t g_o2;
+
+static void test_opl3_stereo(void)
+{
+	enum { N = FS / 20 };
+	static int16_t mono[N], st[2 * N];
+	int pl, pr, same;
+
+	/* 1. OPL2 material and centred OPL3 voices: L = R = the mono output, to
+	 * the sample (so the stereo path costs OPL2 songs nothing in fidelity) */
+	for (unsigned opl3 = 0; opl3 < 2; opl3++) {
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_init(&g_o2, FS_Q8);
+		fm_opl_stereo(&g_o2, true);
+		CHECK(fm_opl_out_ch(&g_o) == 1 && fm_opl_out_ch(&g_o2) == 2, "out_ch");
+		if (opl3) {
+			fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+			fm_opl_write(&g_o2, FM_OPL_R_NEW, 0x01);
+			opl3_voice(&g_o, 9, 0, 3);
+			opl3_voice(&g_o2, 9, 0, 3);
+		} else {
+			opl_sine(&g_o, 0x244, 4, 0x00);
+			opl_sine(&g_o2, 0x244, 4, 0x00);
+		}
+		render_opl(&g_o, mono, N);
+		render_opl_st(&g_o2, st, N);
+		same = 1;
+		for (unsigned i = 0; i < N; i++)
+			if (st[2 * i] != mono[i] || st[2 * i + 1] != mono[i])
+				same = 0;
+		CHECK(peak_of(mono, N) > 1000, "stereo test voice silent");
+		CHECK(same, "%s: stereo L/R must equal the mono output exactly",
+				opl3 ? "OPL3 centred" : "OPL2");
+	}
+
+	/* 2. one side only: heard there at FULL level, the other side silent,
+	 * and the mono fold is half of it (L + R) / 2 */
+	for (unsigned pan = 1; pan <= 2; pan++) {
+		int pc, pm;
+
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_stereo(&g_o, true);
+		fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+		opl3_voice(&g_o, 0, 0, 3);
+		render_opl_st(&g_o, st, N);
+		pc = peak_side(st, N, 0);		/* centred, for reference */
+
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_stereo(&g_o, true);
+		fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+		opl3_voice(&g_o, 0, 0, pan);
+		render_opl_st(&g_o, st, N);
+		pl = peak_side(st, N, 0);
+		pr = peak_side(st, N, 1);
+
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+		opl3_voice(&g_o, 0, 0, pan);
+		render_opl(&g_o, mono, N);
+		pm = peak_of(mono, N);
+
+		printf("  stereo %s only: L %d, R %d (centred %d), mono fold %d\n",
+				pan == 1 ? "left" : "right", pl, pr, pc, pm);
+		CHECK((pan == 1 ? pr : pl) == 0, "the other side must be silent: %d",
+				pan == 1 ? pr : pl);
+		CHECK((pan == 1 ? pl : pr) == pc, "the panned side must be at full level: %d vs %d",
+				pan == 1 ? pl : pr, pc);
+		CHECK(abs(pm * 2 - pc) <= 2, "mono fold should be half: %d vs %d", pm, pc);
+	}
+
+	/* 3. the side accumulators are cleared after use: panned, then a SHORTER
+	 * block still panned, then the same voice centred -- with stale samples
+	 * left past the short block, the centred block would come out L != R */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_stereo(&g_o, true);
+	fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+	opl3_voice(&g_o, 0, 0, 1);
+	fm_opl_render(&g_o, st, FM_BLOCK_MAX);
+	fm_opl_render(&g_o, st, FM_BLOCK_MAX / 2);
+	fm_opl_write(&g_o, 0xC0, 0x31);			/* both sides now */
+	fm_opl_render(&g_o, st, FM_BLOCK_MAX);
+	same = 1;
+	for (unsigned i = 0; i < FM_BLOCK_MAX; i++)
+		if (st[2 * i] != st[2 * i + 1])
+			same = 0;
+	CHECK(peak_side(st, FM_BLOCK_MAX, 0) > 1000, "re-centred voice silent");
+	CHECK(same, "stale side samples after a shorter block (L != R once centred)");
+
+	/* 4. rhythm drums take their own channel's side: hi-hat (ch 7) left,
+	 * top cymbal (ch 8) right */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_opl_stereo(&g_o, true);
+	fm_opl_write(&g_o, FM_OPL_R_NEW, 0x01);
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON);
+	for (unsigned k = 0; k < 2; k++) {
+		unsigned s = k ? fm_opl_slot_off(8, 1) : fm_opl_slot_off(7, 0);
+		fm_opl_write(&g_o, 0x20 + s, 0x01);
+		fm_opl_write(&g_o, 0x40 + s, 0x00);
+		fm_opl_write(&g_o, 0x60 + s, 0xF8);
+		fm_opl_write(&g_o, 0x80 + s, 0x0F);
+	}
+	fm_opl_write(&g_o, 0xC7, 0x10);			/* channel 7: left */
+	fm_opl_write(&g_o, 0xC8, 0x20);			/* channel 8: right */
+	fm_opl_write(&g_o, 0xA7, 0x20);
+	fm_opl_write(&g_o, 0xB7, 0x05);
+	fm_opl_write(&g_o, 0xA8, 0x20);
+	fm_opl_write(&g_o, 0xB8, 0x05);
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON | FM_RHY_HH);
+	render_opl_st(&g_o, st, N);
+	pl = peak_side(st, N, 0);
+	pr = peak_side(st, N, 1);
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON);
+	render_opl_st(&g_o, st, N);			/* let the hi-hat go */
+	fm_opl_write(&g_o, 0xBD, FM_RHY_ON | FM_RHY_TC);
+	render_opl_st(&g_o, st, N);
+	printf("  rhythm stereo: hi-hat L %d R %d; cymbal L %d R %d\n", pl, pr,
+			peak_side(st, N, 0), peak_side(st, N, 1));
+	CHECK(pl > 1000 && pr == 0, "hi-hat (ch 7, left) leaked right: L %d R %d", pl, pr);
+	CHECK(peak_side(st, N, 1) > 1000, "cymbal (ch 8, right) silent on the right");
+
+	/* 5. the event player steps its output by frames: a DRO-style register
+	 * write mid-block through fm_evplay must keep L/R interleaving intact */
+	{
+		/* v2.0, OPL3; the key-on comes 10 ms in, so fm_evplay splits the
+		 * 1000-frame call there and must step the output by 2 per frame */
+		static const uint8_t dro[] = {
+			'D', 'B', 'R', 'A', 'W', 'O', 'P', 'L', 2, 0, 0, 0,
+			9, 0, 0, 0, 10, 0, 0, 0,		/* 9 pairs, 10 ms */
+			2, 0, 0, 0xFE, 0xFF, 8,			/* OPL3; delays 0xFE/0xFF; 8 codes */
+			0x05, 0x23, 0x43, 0x63, 0xC0, 0xB0, 0xA0, 0x83,
+			0x80 | 0, 0x01,				/* 0x105: NEW */
+			1, 0x21, 2, 0x00, 3, 0xF0, 7, 0x0F,	/* ch0 carrier: EGT, TL 0, AR 15 */
+			4, 0x11,				/* 0xC0: left only, additive */
+			6, 0x44,				/* 0xA0 */
+			0xFE, 9,				/* 10 ms */
+			5, 0x31,				/* 0xB0: key on, block 4 */
+		};
+		fm_dro_t d;
+		int16_t big[2 * 1000];
+
+		fm_opl_init(&g_o, FS_Q8);
+		fm_opl_stereo(&g_o, true);
+		CHECK(fm_dro_open(&d, dro, sizeof dro, FS_Q8) == FM_DRO_OK, "stereo DRO open");
+		fm_dro_render(&d, &g_o, big, 1000);
+		pl = peak_side(big, 1000, 0);
+		pr = peak_side(big, 1000, 1);
+		printf("  DRO through fm_evplay, stereo: L %d R %d\n", pl, pr);
+		CHECK(pl > 1000 && pr == 0, "evplay stereo stride: L %d R %d", pl, pr);
+	}
+}
 #endif /* FM_OPL3 */
 
 int main(void)
@@ -1592,6 +1760,7 @@ int main(void)
 	printf("test_opl3_rhythm\n");     test_opl3_rhythm();
 	printf("test_opl3_pan\n");        test_opl3_pan();
 	printf("test_opl3_pair_pitch\n"); test_opl3_pair_pitch();
+	printf("test_opl3_stereo\n");     test_opl3_stereo();
 #endif
 	printf("test_pitch_q8\n");    test_pitch_q8();
 	printf("test_bend\n");        test_bend();

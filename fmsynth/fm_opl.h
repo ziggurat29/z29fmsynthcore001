@@ -12,11 +12,9 @@
  * Timers (0x02-0x04) and CSM are ignored.
  *
  * With FM_OPL3=1 the second register bank (0x100-0x1FF) and its 9 channels
- * exist too, enabled by NEW (0x105 bit 0) as on a YMF262. NOT YET DONE there:
- * 4-operator mode (0x104 is stored and otherwise ignored, so a 4-op pair plays
- * as the first of its two channels), the OPL3-only waveforms 4-7 (the waveform
- * select stays 2 bits, so 4-7 fold onto 0-3) and stereo (0xC0 bits 4/5 are
- * ignored; everything mixes to mono).
+ * exist too, enabled by NEW (0x105 bit 0) as on a YMF262, with 4-operator
+ * pairs (0x104), waveforms 4-7, and panning (0xC0 bits 4/5) rendered in stereo
+ * or folded to mono (fm_opl_stereo).
  */
 #ifndef FM_OPL_H
 #define FM_OPL_H
@@ -114,8 +112,15 @@ typedef struct {
 	uint32_t noise;		/* 23-bit LFSR (rhythm mode) */
 	uint8_t reg[FM_OPL_REGS];	/* last value written to each register */
 	fm_chan_t ch[FM_OPL_CHANNELS];
-	int32_t mix[FM_BLOCK_MAX];
+	int32_t mix[FM_BLOCK_MAX];	/* channels heard on both sides (all of OPL2) */
 	int32_t modbuf[FM_BLOCK_MAX];	/* modulator output, one channel at a time */
+#if FM_OPL3
+	/* OPL3 panning (0xC0 bits 4/5): channels heard on ONE side only add here,
+	 * [0] left, [1] right, so output costs nothing extra until a song pans */
+	int32_t side[2][FM_BLOCK_MAX];
+	uint8_t sides;		/* side[] written this block, so it needs clearing next */
+	uint8_t stereo;		/* fm_opl_stereo(): render interleaved L/R frames */
+#endif
 } fm_opl_t;
 
 /* All registers 0, all channels silent. */
@@ -165,8 +170,36 @@ void fm_opl_silence(fm_opl_t *o);
 /* channel still audible (its output operator(s) not finished) */
 bool fm_opl_sounding(const fm_opl_t *o, unsigned ch);
 
-/* Render n (<= FM_BLOCK_MAX) mono samples. */
+/* Render n (<= FM_BLOCK_MAX) frames: n mono samples, or with fm_opl_stereo()
+ * on, n interleaved left/right pairs (2n samples). */
 void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n);
+
+/* Stereo output on or off (default off; fm_opl_init resets it). Stereo honours
+ * OPL3 panning as the chip does: a channel routed to one side is heard there at
+ * full level. Mono folds such a channel at half level, (L + R) / 2. Channels on
+ * both sides -- every OPL2 channel -- are identical either way, so OPL2 material
+ * renders as L = R = the mono output. An OPL2-only build (FM_OPL3=0) is always
+ * mono and ignores this. */
+static inline void fm_opl_stereo(fm_opl_t *o, bool on)
+{
+#if FM_OPL3
+	o->stereo = on ? 1u : 0u;
+#else
+	(void)o;
+	(void)on;
+#endif
+}
+
+/* samples per rendered frame: 1 mono, 2 stereo */
+static inline unsigned fm_opl_out_ch(const fm_opl_t *o)
+{
+#if FM_OPL3
+	return o->stereo ? 2u : 1u;
+#else
+	(void)o;
+	return 1u;
+#endif
+}
 
 /* Register offset of a channel's operator (0 mod, 1 car) WITHIN ITS BANK, for
  * 0x20/0x40/0x60/0x80/0xE0. Add fm_opl_chan_bank(ch) for the full address. */

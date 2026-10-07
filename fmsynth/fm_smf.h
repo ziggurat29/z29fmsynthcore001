@@ -101,8 +101,9 @@ static inline bool fm_smf_done(const fm_smf_t *m)
 	return m->play.ended;
 }
 
-/* Apply due events and render n (any count) mono samples. After the end it
- * keeps rendering the synth (release tails). */
+/* Apply due events and render n (any count) frames
+ * (mono, or stereo pairs: fm_opl_stereo). After the end it keeps rendering
+ * the synth (release tails). */
 void fm_smf_render(fm_smf_t *m, fm_synth_t *s, int16_t *out, unsigned n);
 
 /* position in ms (from the start, loops included) */

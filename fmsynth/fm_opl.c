@@ -471,30 +471,45 @@ static void slot_mod(const fm_opl_t *o, const fm_chan_t *ch, const fm_slot_t *s,
 	*att = ((uint32_t)s->atten + ((r20 & 0x80u) ? lfo->am : 0u)) << 3;
 }
 
-/* Extra attenuation for a channel's heard operators from its OPL3 panning bits
- * (0xC0 bit 4 left, bit 5 right). We mix to mono, and a channel routed to one
- * side only lands in a mono sum at half amplitude -- 6 dB, which is 256 of our
- * 1/256-octave units. A channel routed to neither side is simply not connected
- * and must be silent. Zero unless OPL3 mode is on, so an OPL2 build and any
- * OPL2 capture are untouched. (Measured on the Dune AGD capture: a quarter of
- * the reference's amplitude is hard-panned, so ignoring this made us too loud
- * through the midrange.) */
-static uint32_t pan_atten(const fm_opl_t *o, unsigned c)
+/* OPL3 panning, 0xC0 bit 4 left, bit 5 right: 3 both sides (and always, for
+ * OPL2), 1 left only, 2 right only, 0 not connected at all. */
+static unsigned pan_bits(const fm_opl_t *o, unsigned c)
 {
 #if FM_OPL3
-	unsigned lr;
-
-	if (!fm_opl_opl3(o))
-		return 0;
-	lr = (o->reg[0xC0 + chan_reg(c)] >> 4) & 3u;
-	if (lr == 3u)
-		return 0;		/* both sides: full level */
-	return lr ? 256u : FM_ATTEN_SILENT;
+	if (fm_opl_opl3(o))
+		return (o->reg[0xC0 + chan_reg(c)] >> 4) & 3u;
 #else
 	(void)o;
 	(void)c;
-	return 0;
 #endif
+	return 3u;
+}
+
+/* Extra attenuation for a channel's heard operators: a channel routed to
+ * neither side is not connected and must be silent; otherwise none. */
+static uint32_t pan_atten(const fm_opl_t *o, unsigned c)
+{
+	return pan_bits(o, c) ? 0u : FM_ATTEN_SILENT;
+}
+
+/* Where a channel's heard operators add: mix for both sides, or one side's
+ * accumulator, which the output stage puts in that channel only (stereo) or
+ * at half level (mono: (L + R) / 2). (Measured on the Dune AGD capture: a
+ * quarter of the reference's amplitude is hard-panned, so ignoring panning
+ * made us too loud through the midrange.) */
+static int32_t *pan_dst(fm_opl_t *o, unsigned c)
+{
+#if FM_OPL3
+	unsigned lr = pan_bits(o, c);
+
+	if (lr == 1u || lr == 2u) {
+		o->sides = 1u;
+		return o->side[lr - 1u];
+	}
+#else
+	(void)c;
+#endif
+	return o->mix;
 }
 
 /* a channel that is not heard: keep envelopes and phases moving */
@@ -508,8 +523,10 @@ static void chan_idle(fm_chan_t *ch, unsigned n)
 	}
 }
 
-/* 2-op channel; bd: rhythm-mode bass drum (only the carrier is heard) */
-static void render_chan(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo, bool bd)
+/* 2-op channel into dst (pan_dst); bd: rhythm-mode bass drum (only the
+ * carrier is heard) */
+static void render_chan(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo, bool bd,
+		int32_t *dst)
 {
 	fm_chan_t *ch = &o->ch[c];
 	fm_slot_t *m = &ch->op[0], *s = &ch->op[1];
@@ -520,7 +537,7 @@ static void render_chan(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo, b
 	slot_mod(o, ch, s, o->reg[0x20 + fm_opl_chan_bank(c) + fm_opl_slot_off(c, 1)], lfo,
 			&cinc, &catt);
 
-	/* only the operators that reach the output take the panning loss */
+	/* only the operators that reach the output are silenced when unconnected */
 	catt += pan_atten(o, c);
 	if (ch->cnt)
 		matt += pan_atten(o, c);
@@ -530,10 +547,10 @@ static void render_chan(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo, b
 		/* additive: both operators are heard (bass drum: carrier only) */
 		if (!bd)
 			for (unsigned i = 0; i < n; i++)
-				o->mix[i] += o->modbuf[i];
-		op_pass(ch, s, cinc, catt, NULL, o->mix, n, false, true);
+				dst[i] += o->modbuf[i];
+		op_pass(ch, s, cinc, catt, NULL, dst, n, false, true);
 	} else
-		op_pass(ch, s, cinc, catt, o->modbuf, o->mix, n, false, true);
+		op_pass(ch, s, cinc, catt, o->modbuf, dst, n, false, true);
 }
 
 #if FM_OPL3
@@ -545,6 +562,7 @@ static void render_4op(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 	fm_chan_t *c1 = &o->ch[c], *c2 = &o->ch[c + 3u];
 	fm_slot_t *op[4] = { &c1->op[0], &c1->op[1], &c2->op[0], &c2->op[1] };
 	uint32_t inc[4], att[4];
+	int32_t *dst;
 
 	for (unsigned j = 0; j < 4; j++) {
 		unsigned cj = c + (j < 2u ? 0u : 3u);
@@ -553,8 +571,8 @@ static void render_4op(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 		slot_mod(o, cc, op[j], o->reg[0x20 + fm_opl_chan_bank(cj)
 				+ fm_opl_slot_off(cj, j & 1u)], lfo, &inc[j], &att[j]);
 	}
-	/* the pair's panning comes from its FIRST channel, and only the operators
-	 * this algorithm sends to the output take the loss */
+	/* the pair's panning comes from its FIRST channel: it picks where the
+	 * heard operators add, and silences them when unconnected */
 	{
 		uint32_t pan = pan_atten(o, c);
 		unsigned heard = s_4op_heard[pair_alg(o, c)];
@@ -563,31 +581,32 @@ static void render_4op(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 			if ((heard >> j) & 1u)
 				att[j] += pan;
 	}
+	dst = pan_dst(o, c);
 
 	switch (pair_alg(o, c)) {
 	case 0:		/* 1 -> 2 -> 3 -> 4, op4 heard */
 		op_pass(c1, op[0], inc[0], att[0], NULL, o->modbuf, n, true, false);
 		op_pass(c1, op[1], inc[1], att[1], o->modbuf, o->modbuf, n, false, false);
 		op_pass(c2, op[2], inc[2], att[2], o->modbuf, o->modbuf, n, false, false);
-		op_pass(c2, op[3], inc[3], att[3], o->modbuf, o->mix, n, false, true);
+		op_pass(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
 		break;
 	case 1:		/* (1 -> 2) + (3 -> 4) */
 		op_pass(c1, op[0], inc[0], att[0], NULL, o->modbuf, n, true, false);
-		op_pass(c1, op[1], inc[1], att[1], o->modbuf, o->mix, n, false, true);
+		op_pass(c1, op[1], inc[1], att[1], o->modbuf, dst, n, false, true);
 		op_pass(c2, op[2], inc[2], att[2], NULL, o->modbuf, n, false, false);
-		op_pass(c2, op[3], inc[3], att[3], o->modbuf, o->mix, n, false, true);
+		op_pass(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
 		break;
 	case 2:		/* 1 + (2 -> 3 -> 4) */
-		op_pass(c1, op[0], inc[0], att[0], NULL, o->mix, n, true, true);
+		op_pass(c1, op[0], inc[0], att[0], NULL, dst, n, true, true);
 		op_pass(c1, op[1], inc[1], att[1], NULL, o->modbuf, n, false, false);
 		op_pass(c2, op[2], inc[2], att[2], o->modbuf, o->modbuf, n, false, false);
-		op_pass(c2, op[3], inc[3], att[3], o->modbuf, o->mix, n, false, true);
+		op_pass(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
 		break;
 	default:	/* 3: 1 + (2 -> 3) + 4 */
-		op_pass(c1, op[0], inc[0], att[0], NULL, o->mix, n, true, true);
+		op_pass(c1, op[0], inc[0], att[0], NULL, dst, n, true, true);
 		op_pass(c1, op[1], inc[1], att[1], NULL, o->modbuf, n, false, false);
-		op_pass(c2, op[2], inc[2], att[2], o->modbuf, o->mix, n, false, true);
-		op_pass(c2, op[3], inc[3], att[3], NULL, o->mix, n, false, true);
+		op_pass(c2, op[2], inc[2], att[2], o->modbuf, dst, n, false, true);
+		op_pass(c2, op[3], inc[3], att[3], NULL, dst, n, false, true);
 		break;
 	}
 }
@@ -611,7 +630,7 @@ static void render_group(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 	}
 #endif
 	if (fm_opl_sounding(o, c))
-		render_chan(o, c, n, lfo, false);
+		render_chan(o, c, n, lfo, false, pan_dst(o, c));
 	else
 		chan_idle(&o->ch[c], n);
 }
@@ -626,13 +645,16 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 	uint32_t inc[4], att[4], ph[4], noise = o->noise;
 	int32_t lv[4], dl[4];
 	unsigned j;
+#if FM_OPL3
+	/* each drum is panned by the channel it lives on: hi-hat and snare follow
+	 * channel 7, tom and top cymbal channel 8 -- possibly different sides */
+	int32_t *d7 = pan_dst(o, 7), *d8 = pan_dst(o, 8);
+#endif
 
 	for (j = 0; j < 4; j++) {
 		unsigned c = 7u + (j >> 1);
 		slot_mod(o, chs[j], sl[j], o->reg[0x20 + fm_opl_slot_off(c, j & 1u)], lfo, &inc[j], &att[j]);
-		/* each drum is panned by the channel it lives on: hi-hat and snare
-		 * follow channel 7, tom and top cymbal channel 8 */
-		att[j] += pan_atten(o, c);
+		att[j] += pan_atten(o, c);	/* unconnected: silent */
 		ph[j] = sl[j]->phase;
 	}
 	if (sl[0]->env.stage == FM_EG_OFF && sl[1]->env.stage == FM_EG_OFF
@@ -658,11 +680,19 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 					sl[0]->zmask, sl[0]->mmask, sl[0]->smask, sl[0]->dsh, sl[0]->wmode);
 			x += op_out((b8 << 9) | ((b8 ^ nb) << 8), ((uint32_t)lv[1] >> 13) + att[1],
 					sl[1]->zmask, sl[1]->mmask, sl[1]->smask, sl[1]->dsh, sl[1]->wmode);
+#if FM_OPL3
+			d7[i] += 2 * x;		/* channel 7: hi-hat + snare */
+			x = 0;
+#endif
 			x += op_out(ph[2] >> 22, ((uint32_t)lv[2] >> 13) + att[2],
 					sl[2]->zmask, sl[2]->mmask, sl[2]->smask, sl[2]->dsh, sl[2]->wmode);
 			x += op_out((rx << 9) | 0x80u, ((uint32_t)lv[3] >> 13) + att[3],
 					sl[3]->zmask, sl[3]->mmask, sl[3]->smask, sl[3]->dsh, sl[3]->wmode);
+#if FM_OPL3
+			d8[i] += 2 * x;		/* channel 8: tom + top cymbal */
+#else
 			o->mix[i] += 2 * x;
+#endif
 
 			for (j = 0; j < 4; j++) {
 				ph[j] += inc[j];
@@ -677,14 +707,16 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 	o->noise = noise;
 }
 
+static inline int16_t sat16(int32_t x)
+{
+	return (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+}
+
 void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n)
 {
 	uint8_t bd = o->reg[0xBD];
-	unsigned c, pos, d, sh = FM_MIX_SHIFT;
+	unsigned c, pos, d;
 	lfo_t lfo;
-
-	if (fm_opl_opl3(o))
-		sh--;			/* see the mix loop at the end */
 
 	if (n > FM_BLOCK_MAX)
 		n = FM_BLOCK_MAX;
@@ -704,11 +736,13 @@ void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n)
 	o->vib_cnt = (uint16_t)((o->vib_cnt + d) & 8191u);
 
 	if (bd & FM_RHY_ON) {
-		/* bass drum first, alone in mix[], so it can be doubled */
+		/* bass drum first, alone in its accumulator, so it can be doubled */
 		if (fm_opl_sounding(o, 6)) {
-			render_chan(o, 6, n, &lfo, true);
+			int32_t *dst = pan_dst(o, 6);
+
+			render_chan(o, 6, n, &lfo, true, dst);
 			for (unsigned i = 0; i < n; i++)
-				o->mix[i] *= 2;
+				dst[i] *= 2;
 		} else
 			chan_idle(&o->ch[6], n);
 		render_rhythm(o, n, &lfo);
@@ -719,13 +753,39 @@ void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n)
 	for (c = FM_OPL_CHANNELS_BANK; c < fm_opl_channels(o); c++)
 		render_group(o, c, n, &lfo);
 
-	/* Mix headroom follows the channel count: FM_MIX_SHIFT leaves room for 4
-	 * full-level channels of 9, and 18 channels sum twice as high, so OPL3
-	 * mode keeps the same proportion by halving. Measured on the Dune AGD
-	 * capture: without this, 0.51% of samples clip. NEW is set once at
-	 * init, before any note, so this does not step the level mid-song. */
-	for (unsigned i = 0; i < n; i++) {
-		int32_t x = o->mix[i] << sh;
-		out[i] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+	/* One mix level for OPL2 and OPL3 mode alike, as on the chips: an OPL3
+	 * song is not quieter than its OPL2 twin. (OPL3 mode was once halved for
+	 * headroom, because 18 channels CAN sum twice as high; measured with 4-op
+	 * and panning in place, Dune's OPL3 set clips no more than its OPL2 set --
+	 * worst 0.037%, and that is Sekence on OPL2 -- while the halving cost every
+	 * OPL3 song 6 dB. DOSBox's own recordings of the two measure within 1 dB.) */
+#if FM_OPL3
+	if (o->sides) {
+		/* something panned to one side: L = both + left-only, R = both +
+		 * right-only; mono folds them as (L + R) / 2 */
+		const int32_t *l = o->side[0], *r = o->side[1];
+
+		if (o->stereo)
+			for (unsigned i = 0; i < n; i++) {
+				out[2 * i] = sat16((o->mix[i] + l[i]) << FM_MIX_SHIFT);
+				out[2 * i + 1] = sat16((o->mix[i] + r[i]) << FM_MIX_SHIFT);
+			}
+		else
+			for (unsigned i = 0; i < n; i++)
+				out[i] = sat16(((2 * o->mix[i] + l[i] + r[i]) << FM_MIX_SHIFT) >> 1);
+		/* left zero for the next call (only what this block wrote): a
+		 * later, longer block must not read stale samples */
+		memset(o->side[0], 0, n * sizeof(o->side[0][0]));
+		memset(o->side[1], 0, n * sizeof(o->side[1][0]));
+		o->sides = 0;
+		return;
 	}
+	if (o->stereo) {
+		for (unsigned i = 0; i < n; i++)
+			out[2 * i] = out[2 * i + 1] = sat16(o->mix[i] << FM_MIX_SHIFT);
+		return;
+	}
+#endif
+	for (unsigned i = 0; i < n; i++)
+		out[i] = sat16(o->mix[i] << FM_MIX_SHIFT);
 }

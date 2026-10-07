@@ -46,9 +46,10 @@ typedef struct {
 
 void fm_evplay_init(fm_evplay_t *p);
 
-/* Apply due events and render n mono samples: with the MIDI synth s, or (s
- * NULL) the OPL chip o alone, which takes only FM_EV_OPL. After the end it
- * keeps rendering (release tails). */
+/* Apply due events and render n frames (mono, or stereo
+ * pairs: fm_opl_stereo): with the MIDI synth s, or (s NULL) the OPL chip o
+ * alone, which takes only FM_EV_OPL. After the end it keeps rendering
+ * (release tails). */
 void fm_evplay_render(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
 		int16_t *out, unsigned n);
 

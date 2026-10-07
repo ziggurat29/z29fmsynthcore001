@@ -89,8 +89,9 @@ static inline bool fm_dro_done(const fm_dro_t *d)
 	return d->play.ended;
 }
 
-/* Apply due register writes and render n (any count) mono samples. After the
- * end it renders silence-tail from the chip (notes still releasing). */
+/* Apply due register writes and render n (any count) frames
+ * (mono, or stereo pairs: fm_opl_stereo). After the end it renders
+ * silence-tail from the chip (notes still releasing). */
 void fm_dro_render(fm_dro_t *d, fm_opl_t *o, int16_t *out, unsigned n);
 
 /* back to the start (the chip is not reset: call fm_opl_init too) */

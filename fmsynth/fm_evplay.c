@@ -72,7 +72,7 @@ void fm_evplay_render(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t po
 			p->have = false;	/* done now, not at the next call */
 			p->ended = true;
 		}
-		out += k;
+		out += k * fm_opl_out_ch(o);	/* frames: 1 or 2 samples each */
 		n -= k;
 	}
 }
