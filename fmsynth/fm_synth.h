@@ -2,9 +2,10 @@
  *
  * A General MIDI style front end: 16 channels with program, volume (CC7),
  * expression (CC11), pitch bend (range by RPN 0), modulation (CC1, vibrato),
- * sustain pedal (CC64), mono / poly mode (CC126 / CC127) and pan (CC10, kept
- * but unused: MIDI voices play centred, even when the output is stereo).
- * Notes go to the 9 OPL channels with stealing, played by writing OPL
+ * sustain pedal (CC64), mono / poly mode (CC126 / CC127) and pan (CC10, OPL3
+ * builds: left below 43, right above 84, else both -- OPL3 can only route a
+ * channel, not place it; an instrument with its own pan, from an OPL3 bank,
+ * keeps it). Notes go to the OPL channels (FM_VOICES) with stealing, played by writing OPL
  * registers the way a period AdLib driver would. Channel 10 (index 9) plays
  * drums: by default through OPL rhythm mode (5 drum sounds, leaving 6
  * melodic voices), switched on by the first drum note; a bank's percussion
@@ -28,13 +29,13 @@
 extern "C" {
 #endif
 
-/* The MIDI voice pool stays in the first register bank even on an OPL3 build:
- * using the second bank's channels needs OPL3 instruments (4-op patches, a
- * chip field in .fmb) and a voice allocator that copes with a channel count
- * that changes with the 4-op mask -- all of that is the instrument phase, not
- * the capture-playback one. Raw register writes (.dro, `opl w`) reach all 18
- * channels regardless; this only bounds fm_synth's own allocation. */
-#define FM_VOICES FM_OPL_CHANNELS_BANK
+/* One voice per OPL channel: 9, or on an OPL3 build 18. There the synth
+ * switches the chip to OPL3 (NEW) at its first note -- not at init, because a
+ * register capture played through the same chip must find it an OPL2 -- and
+ * a 4-op instrument takes a channel pair (0+3, 1+4, 2+5, 9+12, 10+13, 11+14:
+ * the voice is the lower channel, the upper one is part of it). 2-op notes
+ * prefer the channels that cannot pair (6-8, 15-17) to leave pairs free. */
+#define FM_VOICES FM_OPL_CHANNELS
 #define FM_CHANNELS 16
 #define FM_DRUM_CHAN 9		/* MIDI channel 10 */
 
@@ -61,6 +62,9 @@ enum {
 /* fm_instr_t flags */
 #define FM_INSTR_CARRIER_LEVEL 0x01u	/* level (velocity, CC7, CC11) on the carrier only,
 					 * additive too, as many game drivers do */
+#define FM_INSTR_4OP 0x02u		/* 4-operator (OPL3): this entry is operators 1-2, the
+					 * next one in the same array operators 3-4. Banks
+					 * loaded by fm_bank.h only (sparse pool) */
 
 /* an instrument: patch, plus how the note maps to pitch */
 typedef struct {
@@ -91,6 +95,7 @@ const fm_instr_t *fm_bank_instr(const fm_bank_t *b, bool perc, unsigned n);
 typedef struct {
 	uint32_t age;		/* note-on order, for stealing */
 	const fm_patch_t *patch;
+	const fm_patch_t *patch34;	/* 4-op: operators 3-4 (the paired channel); else NULL */
 	uint8_t chan, note;	/* MIDI channel and note that started it */
 	uint8_t key;		/* note actually played (transpose / fixed note applied) */
 	uint8_t vel;
@@ -121,7 +126,7 @@ typedef struct {
 	uint32_t lfo, lfo_inc;	/* vibrato phase, per sample */
 	int16_t vib_q8;		/* vibrato now at full depth, Q8 semitones */
 	uint16_t steals;
-	uint8_t nvoices;	/* 9, or 6 in rhythm mode */
+	uint8_t nvoices;	/* FM_VOICES, or 3 fewer in rhythm mode (channels 6-8 drum) */
 	uint8_t drums;		/* FM_DRUMS_* */
 	uint8_t drum_tl[FM_DRUMS];	/* rhythm mode: each drum's TL byte before velocity */
 	uint8_t drum_bank;	/* rhythm mode: drums (bit FM_DRUM_*) now playing a bank patch */

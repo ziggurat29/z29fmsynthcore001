@@ -3,11 +3,24 @@
  * A small binary format for fm_bank_t contents, so banks load at run time
  * (host tools, the board's file store) instead of being compiled in:
  *
- *   header  8 bytes: "FMBK", u8 version (1), u8 flags, u16 LE entry count
+ *   header v1  8 bytes: "FMBK", u8 version (1), u8 flags, u16 LE entry count
+ *   header v2 12 bytes: the same with version 2, then u8 chip (FM_BANK_CHIP_*)
+ *                       and 3 reserved bytes (0)
  *   entry  16 bytes: u8 kind (0 melodic, 1 percussion), u8 index (GM program
  *                    0..127, or GM drum note 35..81), 11 patch bytes (SBI
  *                    order, fm_patch.h), s8 transpose, u8 fixed note,
  *                    u8 flags (FM_INSTR_*; 0 in older files)
+ *   4-op entry 27 bytes (v2, OPL3 banks only): kind 2 (melodic) or 3
+ *                    (percussion), u8 index, 11 patch bytes for operators 1-2
+ *                    and 11 for operators 3-4 (each with its own 0xC0 byte:
+ *                    CNT of the first and of the second channel of the pair
+ *                    pick the algorithm, the first's FB is operator 1's
+ *                    feedback), s8 transpose, u8 fixed note, u8 flags
+ *
+ * In an OPL3 bank the 0xC0 byte keeps its pan bits (5 right, 4 left): 0 means
+ * the instrument has no pan of its own and the MIDI channel's CC10 places it.
+ * A v1 or OPL2 bank's 0xC0 bytes are masked to FB and CNT. A build without
+ * OPL3 (FM_OPL3 0) refuses an OPL3 bank (FM_BANK_E_CHIP).
  *
  * flags bit 0: play channel 10 with the bank's percussion (FM_DRUMS_MELODIC).
  * Without it channel 10 plays OPL rhythm mode, and a percussion entry is a
@@ -29,9 +42,19 @@
 extern "C" {
 #endif
 
-#define FM_BANK_HDR 8u
-#define FM_BANK_ENTRY 16u
+#define FM_BANK_HDR 8u		/* v1 header */
+#define FM_BANK_HDR2 12u	/* v2 header */
+#define FM_BANK_ENTRY 16u	/* 2-op entry */
+#define FM_BANK_ENTRY4 27u	/* 4-op entry */
 #define FM_BANK_F_MELODIC_DRUMS 0x01u
+
+/* entry kind bits */
+#define FM_BANK_K_PERC 0x01u
+#define FM_BANK_K_4OP 0x02u
+
+/* header chip byte (the DRO v2 hardware codes) */
+#define FM_BANK_CHIP_OPL2 0u
+#define FM_BANK_CHIP_OPL3 2u
 
 enum {
 	FM_BANK_OK = 0,
@@ -39,20 +62,40 @@ enum {
 	FM_BANK_E_SHORT = -2,	/* fewer bytes than the entry count says */
 	FM_BANK_E_ENTRY = -3,	/* bad kind or index */
 	FM_BANK_E_FULL = -4,	/* more entries than the pool given has room for */
+	FM_BANK_E_CHIP = -5,	/* for a chip this build cannot play (or an unknown one) */
 };
 
 /* most entries a bank can have: every program and drum note */
 #define FM_BANK_MAX (128u + FM_PERC_COUNT)
 
+/* A bank file's header, read. */
+typedef struct {
+	uint8_t version, flags, chip;
+	uint8_t len;		/* header bytes: entries start here */
+	uint16_t count;		/* entries */
+} fm_bank_hdr_t;
+
+/* Read a bank image's header: FM_BANK_OK, or FM_BANK_E_MAGIC (not a bank, or
+ * a version this code does not know). Says nothing about the build's chip. */
+int fm_bank_header(const uint8_t *img, uint32_t len, fm_bank_hdr_t *h);
+
+/* An entry's size in bytes from its kind byte, in a bank of this header;
+ * 0 = not a kind such a bank can have. */
+unsigned fm_bank_entry_len(const fm_bank_hdr_t *h, uint8_t kind);
+
 /* A loaded bank: its index here (~190 bytes; b is the sparse fm_bank_t), its
- * entries in a pool the caller gives (14 bytes each), so banks can share one
- * pool sized for what they hold rather than 175 entries each. */
+ * entries in a pool the caller gives (14 bytes each; a 4-op entry takes two
+ * in a row, the first flagged FM_INSTR_4OP, the second holding operators 3-4),
+ * so banks can share one pool sized for what they hold rather than 175
+ * entries each. */
 typedef struct {
 	uint8_t mel_ix[128];
 	uint8_t perc_ix[FM_PERC_COUNT];
 	fm_bank_t b;
 	uint8_t flags;
-	uint16_t nmel, nperc;	/* entries loaded (pool entries used: their sum) */
+	uint8_t chip;		/* FM_BANK_CHIP_* */
+	uint16_t nmel, nperc;	/* entries loaded */
+	uint16_t used;		/* pool entries used (a 4-op entry takes two) */
 } fm_bank_store_t;
 
 /* Load a bank image, its entries into pool[0..cap) (cap up to FM_BANK_MAX;

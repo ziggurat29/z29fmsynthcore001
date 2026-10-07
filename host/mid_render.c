@@ -1,13 +1,14 @@
 /* Host harness: render a Standard MIDI File through the MIDI synth to WAV.
  *
- *   mid_render IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb]
+ *   mid_render IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb] [-s]
  *
  * Rate defaults to 32000 (the board's). Loops: extra passes from the loop
  * point (CC111 / CC116) or the start. Drums: channel 10 through OPL rhythm
  * mode (default), with the bank's percussion, or as an ordinary channel. Bank:
  * an FMBK file (fm_bank.h; tools/learn_bank.py); its flags choose the drum
- * mode unless -d is given. Writes 16-bit mono, renders up
- * to 3 s past the end (release tails), prints voice statistics.
+ * mode unless -d is given. Writes 16-bit mono, or with -s stereo (CC10 pan,
+ * as the board plays it), renders up to 3 s past the end (release tails),
+ * prints voice statistics (peak and clipped cover both channels' samples).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +29,7 @@ static void put32(uint32_t v) { put16((uint16_t)v); put16((uint16_t)(v >> 16)); 
 int main(int argc, char **argv)
 {
 	static uint8_t img[4u << 20];
-	uint32_t fs = 32000u, n = 0, tail, clipped = 0;
+	uint32_t fs = 32000u, n = 0, tail, clipped = 0, ch = 1;
 	unsigned max_active = 0, drums = FM_DRUMS_RHYTHM;
 	const char *bank = NULL;
 	int drums_set = 0;
@@ -37,12 +38,18 @@ int main(int argc, char **argv)
 	FILE *in;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb]\n",
+		fprintf(stderr, "usage: %s IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb] [-s]\n",
 				argv[0]);
 		return 2;
 	}
-	for (int i = 3; i + 1 < argc; i += 2) {
-		if (!strcmp(argv[i], "-r"))
+	for (int i = 3; i < argc; i += 2) {
+		if (!strcmp(argv[i], "-s")) {
+			ch = 2;
+			i--;
+		} else if (i + 1 >= argc) {
+			fprintf(stderr, "option %s needs a value\n", argv[i]);
+			return 2;
+		} else if (!strcmp(argv[i], "-r"))
 			fs = (uint32_t)atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "-l"))
 			loops = atoi(argv[i + 1]);
@@ -63,6 +70,7 @@ int main(int argc, char **argv)
 	fclose(in);
 
 	fm_synth_init(&g_s, fs << 8);
+	fm_opl_stereo(&g_s.opl, ch == 2);
 	if (bank) {
 		static uint8_t bimg[16384];
 		FILE *bf = fopen(bank, "rb");
@@ -92,17 +100,17 @@ int main(int argc, char **argv)
 	g_f = fopen(argv[2], "wb");
 	if (!g_f) { perror(argv[2]); return 1; }
 	fwrite("RIFF\0\0\0\0WAVEfmt ", 1, 16, g_f);
-	put32(16); put16(1); put16(1); put32(fs); put32(fs * 2); put16(2); put16(16);
+	put32(16); put16(1); put16((uint16_t)ch); put32(fs); put32(fs * 2u * ch); put16((uint16_t)(2u * ch)); put16(16);
 	fwrite("data\0\0\0\0", 1, 8, g_f);
 
 	tail = 3u * fs;
 	while (!fm_smf_done(&g_m) || (tail && fm_synth_active(&g_s))) {
-		int16_t buf[FM_BLOCK_MAX];
+		int16_t buf[2 * FM_BLOCK_MAX];
 		unsigned a;
 		if (fm_smf_done(&g_m))
 			tail = tail > FM_BLOCK_MAX ? tail - FM_BLOCK_MAX : 0;
 		fm_smf_render(&g_m, &g_s, buf, FM_BLOCK_MAX);
-		for (unsigned i = 0; i < FM_BLOCK_MAX; i++) {
+		for (unsigned i = 0; i < ch * FM_BLOCK_MAX; i++) {
 			int v = abs(buf[i]);
 			if (v > peak) peak = v;
 			if (v >= 32767) clipped++;
@@ -112,10 +120,10 @@ int main(int argc, char **argv)
 		if (a > max_active) max_active = a;
 		n += FM_BLOCK_MAX;
 	}
-	fseek(g_f, 4, SEEK_SET); put32(36 + n * 2);
-	fseek(g_f, 40, SEEK_SET); put32(n * 2);
+	fseek(g_f, 4, SEEK_SET); put32(36 + n * 2u * ch);
+	fseek(g_f, 40, SEEK_SET); put32(n * 2u * ch);
 	fclose(g_f);
-	printf("wrote %s: %.2f s at %u Hz; %u notes, %u steals, max %u voices busy, peak %d, %u clipped, %u events skipped\n",
-			argv[2], n / (double)fs, fs, g_m.notes, g_s.steals, max_active, peak, clipped, g_m.skipped);
+	printf("wrote %s: %.2f s at %u Hz %s; %u notes, %u steals, max %u voices busy, peak %d, %u clipped, %u events skipped\n",
+			argv[2], n / (double)fs, fs, ch == 2 ? "stereo" : "mono", g_m.notes, g_s.steals, max_active, peak, clipped, g_m.skipped);
 	return 0;
 }

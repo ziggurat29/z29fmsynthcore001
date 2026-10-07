@@ -157,6 +157,42 @@ static void test_voice(void)
 	fm_synth_silence(&g_s);
 }
 
+/* The voice playing chan / note (the latest, if several), else FM_VOICES.
+ * Tests find voices so: which channel a note gets is the allocator's choice
+ * (on OPL3 it keeps pairable channels free), not first-come order. */
+static unsigned voice_of(unsigned chan, unsigned note)
+{
+	unsigned best = FM_VOICES;
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		if (g_s.v[i].patch && g_s.v[i].chan == chan && g_s.v[i].note == note &&
+				(best == FM_VOICES || (int32_t)(g_s.v[i].age - g_s.v[best].age) > 0))
+			best = i;
+	return best;
+}
+
+/* the voice the last note-on took */
+static unsigned last_voice(void)
+{
+	unsigned best = 0;
+	for (unsigned i = 1; i < FM_VOICES; i++)
+		if ((int32_t)(g_s.v[i].age - g_s.v[best].age) > 0)
+			best = i;
+	return best;
+}
+
+/* operator register of a voice's channel, in its register bank */
+static uint16_t vreg(unsigned base, unsigned c, unsigned k)
+{
+	return (uint16_t)(fm_opl_chan_bank(c) + base + fm_opl_slot_off(c, k));
+}
+
+/* the pan bits fm_synth writes for a centred channel */
+#if FM_OPL3
+#define PAN_BOTH 0x30u
+#else
+#define PAN_BOTH 0x00u
+#endif
+
 static void test_alloc(void)
 {
 	static int16_t buf[FM_BLOCK_MAX];
@@ -191,10 +227,12 @@ static void test_alloc(void)
 	render(buf, FM_BLOCK_MAX);
 	fm_synth_note_on(&g_s, 0, 62, 100);	/* 60 still releasing: its voice */
 	fm_synth_note_on(&g_s, 0, 64, 100);	/* 62 held: its voice too */
-	CHECK(fm_synth_active(&g_s) == 2 && g_s.v[1].note == 64 && g_s.v[1].chan == 0 && g_s.v[0].note == 40,
-			"mono: %u active, voice 1 note %u", fm_synth_active(&g_s), g_s.v[1].note);
+	unsigned m64 = voice_of(0, 64);
+	CHECK(fm_synth_active(&g_s) == 2 && m64 < FM_VOICES && voice_of(0, 60) == FM_VOICES &&
+			voice_of(0, 62) == FM_VOICES && voice_of(1, 40) < FM_VOICES, "mono: %u active",
+			fm_synth_active(&g_s));
 	fm_synth_cc(&g_s, 0, 127, 0);
-	CHECK(!g_s.ch[0].mono && !g_s.v[1].keyed, "poly on: notes off");
+	CHECK(!g_s.ch[0].mono && !g_s.v[m64].keyed, "poly on: notes off");
 	fm_synth_note_on(&g_s, 0, 65, 100);
 	fm_synth_note_on(&g_s, 0, 67, 100);
 	CHECK(fm_synth_active(&g_s) == 4, "poly: %u active", fm_synth_active(&g_s));
@@ -358,20 +396,22 @@ static void test_rhythm(void)
 	render(buf, FS / 20);
 	CHECK(peak_of(buf, FS / 20) == 0, "drum sounded without rhythm mode");
 
-	/* rhythm mode leaves 6 melodic voices */
+	/* rhythm mode leaves 3 voices fewer (6, or 15 on OPL3) */
 	fm_synth_init(&g_s, FS_Q8);
 	fm_synth_rhythm(&g_s, true);
 	fm_synth_program(&g_s, 0, &g_fm_patches[2].p);
-	for (unsigned i = 0; i < 8; i++)
+	for (unsigned i = 0; i < FM_VOICES - 1u; i++)
 		fm_synth_note_on(&g_s, 0, 48 + i, 100);
 	render(buf, FM_BLOCK_MAX);
-	CHECK(fm_synth_active(&g_s) == 6, "rhythm: %u voices", fm_synth_active(&g_s));
+	CHECK(fm_synth_active(&g_s) == FM_VOICES - 3u, "rhythm: %u voices", fm_synth_active(&g_s));
 	CHECK(g_s.steals == 2, "rhythm: %u steals", g_s.steals);
+	for (unsigned i = 6; i < 9; i++)
+		CHECK(!g_s.v[i].keyed, "rhythm: note on drum channel %u", i);
 	fm_synth_drum(&g_s, FM_DRUM_BD, 127);
 	render(buf, FM_BLOCK_MAX);
-	CHECK(fm_synth_active(&g_s) == 7, "rhythm: drum channel not counted");
+	CHECK(fm_synth_active(&g_s) == FM_VOICES - 2u, "rhythm: drum channel not counted");
 	fm_synth_rhythm(&g_s, false);
-	CHECK(g_s.nvoices == 9, "rhythm off: %u voices", g_s.nvoices);
+	CHECK(g_s.nvoices == FM_VOICES, "rhythm off: %u voices", g_s.nvoices);
 }
 
 /* ---- MIDI layer ---- */
@@ -490,8 +530,9 @@ static void test_sustain(void)
 	fm_synth_midi(&g_s, 0x90, 64, 0);	/* note on, velocity 0 = off */
 	render(buf, FS / 10);
 	CHECK(fm_synth_active(&g_s) == 2, "pedal: %u sounding", fm_synth_active(&g_s));
-	CHECK(g_s.v[0].keyed && g_s.v[0].sustained, "pedal: voice 0 keyed %d sustained %d", g_s.v[0].keyed,
-			g_s.v[0].sustained);
+	unsigned s60 = voice_of(0, 60);
+	CHECK(s60 < FM_VOICES && g_s.v[s60].keyed && g_s.v[s60].sustained, "pedal: note 60 keyed %d sustained %d",
+			g_s.v[s60].keyed, g_s.v[s60].sustained);
 	/* a third note while the pedal is down, still held by its key */
 	fm_synth_midi(&g_s, 0x90, 67, 100);
 	fm_synth_midi(&g_s, 0xB0, 64, 0);
@@ -512,8 +553,9 @@ static void test_sustain(void)
 	for (unsigned i = 1; i < FM_VOICES; i++)
 		fm_synth_midi(&g_s, 0x90, (uint8_t)(40 + i), 100);
 	fm_synth_midi(&g_s, 0x80, 45, 0);	/* pedal holds it */
+	unsigned v45 = voice_of(0, 45);
 	fm_synth_midi(&g_s, 0x90, 70, 100);
-	CHECK(g_s.v[5].note == 70, "stole voice with note %u, not the pedal-held one", g_s.v[5].note);
+	CHECK(v45 < FM_VOICES && g_s.v[v45].note == 70, "stole a voice other than the pedal-held one");
 	/* all sound off: silent at once */
 	fm_synth_midi(&g_s, 0xB0, 120, 0);
 	render(buf, FS / 100);
@@ -553,10 +595,12 @@ static void test_program(void)
 	fm_synth_program(&g_s, 0, NULL);
 	fm_synth_midi(&g_s, 0xC0, 33, 0);	/* electric bass: family 4 -> built-in "bass" */
 	fm_synth_midi(&g_s, 0x90, 40, 100);
-	CHECK(g_s.v[0].patch == &g_fm_patches[6].p, "program 33 -> %p", (const void *)g_s.v[0].patch);
+	CHECK(g_s.v[last_voice()].patch == &g_fm_patches[6].p, "program 33 -> %p",
+			(const void *)g_s.v[last_voice()].patch);
 	fm_synth_midi(&g_s, 0xC0, 0, 0);
 	fm_synth_midi(&g_s, 0x90, 41, 100);
-	CHECK(g_s.v[1].patch == &g_fm_patches[1].p, "program 0 -> %p", (const void *)g_s.v[1].patch);
+	CHECK(g_s.v[last_voice()].patch == &g_fm_patches[1].p, "program 0 -> %p",
+			(const void *)g_s.v[last_voice()].patch);
 
 	for (unsigned i = 0; i < 128; i++) {
 		g_mel[i].p = g_fm_patches[0].p;
@@ -573,21 +617,22 @@ static void test_program(void)
 	double f = pitch_now();
 	printf("  bank transpose: note 57 -> %.2f Hz\n", f);
 	CHECK(rel_err(f, 440.0) < 0.002, "transpose %.2f", f);
-	CHECK(g_s.v[0].patch == &g_mel[5].p, "bank program 5");
+	CHECK(g_s.v[last_voice()].patch == &g_mel[5].p, "bank program 5");
 	fm_synth_silence(&g_s);
 
 	/* melodic drums: fixed notes on the 9 voices, rhythm mode stays off */
 	fm_synth_drum_mode(&g_s, FM_DRUMS_MELODIC);
 	fm_synth_midi(&g_s, 0x99, 36, 100);
-	CHECK(g_s.v[0].chan == FM_DRUM_CHAN && g_s.v[0].key == 61, "perc 36: chan %u key %u", g_s.v[0].chan,
-			g_s.v[0].key);
+	CHECK(g_s.v[last_voice()].chan == FM_DRUM_CHAN && g_s.v[last_voice()].key == 61, "perc 36: chan %u key %u",
+			g_s.v[last_voice()].chan, g_s.v[last_voice()].key);
 	CHECK(!(fm_opl_reg(&g_s.opl, 0xBD) & FM_RHY_ON) && g_s.nvoices == FM_VOICES, "melodic drums: rhythm on");
 	fm_synth_midi(&g_s, 0x99, 20, 100);	/* not a GM drum note */
 	CHECK(fm_synth_active(&g_s) == 1, "perc 20 sounded");
 	/* channel 10 as a melodic channel */
 	fm_synth_drum_mode(&g_s, FM_DRUMS_NONE);
 	fm_synth_midi(&g_s, 0x99, 20, 100);
-	CHECK(fm_synth_active(&g_s) == 2 && g_s.v[1].key == 32, "drums off: chan 10 note 20 -> key %u", g_s.v[1].key);
+	CHECK(fm_synth_active(&g_s) == 2 && g_s.v[last_voice()].key == 32, "drums off: chan 10 note 20 -> key %u",
+			g_s.v[last_voice()].key);
 	fm_synth_silence(&g_s);
 }
 
@@ -601,7 +646,7 @@ static void test_gm_drums(void)
 	fm_synth_midi(&g_s, 0x99, 72, 100);	/* long whistle: no OPL drum, nothing happens */
 	CHECK(g_s.nvoices == FM_VOICES, "whistle switched rhythm mode on");
 	fm_synth_midi(&g_s, 0x99, 38, 120);	/* snare: rhythm mode on */
-	CHECK(g_s.nvoices == 6 && (fm_opl_reg(&g_s.opl, 0xBD) & (FM_RHY_ON | FM_RHY_SD)) == (FM_RHY_ON | FM_RHY_SD),
+	CHECK(g_s.nvoices == FM_VOICES - 3u && (fm_opl_reg(&g_s.opl, 0xBD) & (FM_RHY_ON | FM_RHY_SD)) == (FM_RHY_ON | FM_RHY_SD),
 			"snare: nvoices %u BD %02x", g_s.nvoices, fm_opl_reg(&g_s.opl, 0xBD));
 	render(buf, FS / 20);
 	CHECK(peak_range(buf, FS / 20) > 1000, "snare silent");
@@ -653,7 +698,7 @@ static void test_midi_parser(void)
 		keyed += g_s.v[i].keyed;
 	CHECK(g_s.ch[0].program == 24, "program %u", g_s.ch[0].program);
 	CHECK(keyed == 2, "%u notes held (want 64, 67)", keyed);
-	CHECK(g_s.v[0].note == 60 && !g_s.v[0].keyed, "note 60 not released");
+	CHECK(voice_of(0, 60) < FM_VOICES && !g_s.v[voice_of(0, 60)].keyed, "note 60 not released");
 	CHECK(g_s.ch[0].vol == 90, "CC7 %u", g_s.ch[0].vol);
 	CHECK(g_s.ch[0].bend == 8192, "half a bend message applied");
 }
@@ -718,11 +763,12 @@ static void test_smf_timing(void)
 	midi_setup();
 	g_at = 0;
 	smf_to(FS / 2);
-	CHECK(g_s.v[0].keyed && g_s.v[0].note == 69, "A4 not held at 0.5 s - 1 frame");
+	unsigned a4 = voice_of(0, 69);
+	CHECK(a4 < FM_VOICES && g_s.v[a4].keyed, "A4 not held at 0.5 s - 1 frame");
 	smf_to(FS / 2 + 1);
-	CHECK(!g_s.v[0].keyed, "A4 still held at 0.5 s");
+	CHECK(!g_s.v[a4].keyed, "A4 still held at 0.5 s");
 	smf_to(FS * 5 / 8);
-	CHECK(!g_s.v[1].keyed || g_s.v[1].note != 72, "C5 early");
+	CHECK(voice_of(0, 72) == FM_VOICES || !g_s.v[voice_of(0, 72)].keyed, "C5 early");
 	smf_to(FS * 5 / 8 + 1);
 	unsigned held = 0;
 	for (unsigned i = 0; i < FM_VOICES; i++)
@@ -1015,17 +1061,20 @@ static void test_bank(void)
 	CHECK(g_s.drums == FM_DRUMS_MELODIC, "flags: drum mode %u", g_s.drums);
 	fm_synth_midi(&g_s, 0xC0, 33, 0);
 	fm_synth_midi(&g_s, 0x90, 40, 100);
-	CHECK(g_s.v[0].patch == &b33->p && g_s.v[0].key == 52, "bank program: key %u", g_s.v[0].key);
+	CHECK(g_s.v[last_voice()].patch == &b33->p && g_s.v[last_voice()].key == 52, "bank program: key %u",
+			g_s.v[last_voice()].key);
 	fm_synth_midi(&g_s, 0xC1, 0, 0);	/* not in the bank: the piano family's built-in patch */
 	fm_synth_midi(&g_s, 0x91, 60, 100);
-	CHECK(g_s.v[1].patch == &g_fm_patches[1].p && g_s.v[1].key == 60, "missing program -> family patch");
+	CHECK(g_s.v[last_voice()].patch == &g_fm_patches[1].p && g_s.v[last_voice()].key == 60,
+			"missing program -> family patch");
 	fm_synth_midi(&g_s, 0x99, 38, 100);
-	CHECK(g_s.v[2].patch == &d38->p && g_s.v[2].key == 50, "drum 38: key %u", g_s.v[2].key);
+	CHECK(g_s.v[last_voice()].patch == &d38->p && g_s.v[last_voice()].key == 50, "drum 38: key %u",
+			g_s.v[last_voice()].key);
 	fm_synth_midi(&g_s, 0x99, 40, 100);	/* electric snare: borrows 38 */
-	CHECK(g_s.v[3].patch == &d38->p && g_s.v[3].key == 50, "drum 40 -> 38");
+	CHECK(g_s.v[last_voice()].patch == &d38->p && g_s.v[last_voice()].key == 50, "drum 40 -> 38");
 	fm_synth_midi(&g_s, 0x99, 50, 100);	/* high tom: borrows 45, at its own pitch (62) */
-	CHECK(g_s.v[4].patch == &d45->p && g_s.v[4].key == 62, "drum 50: key %u",
-			g_s.v[4].key);
+	CHECK(g_s.v[last_voice()].patch == &d45->p && g_s.v[last_voice()].key == 62, "drum 50: key %u",
+			g_s.v[last_voice()].key);
 	fm_synth_midi(&g_s, 0x99, 42, 100);	/* hi-hat: no stand-in in this bank -> silent */
 	fm_synth_midi(&g_s, 0x99, 72, 100);	/* whistle: no drum type -> silent */
 	CHECK(fm_synth_active(&g_s) == 5 && g_s.nvoices == FM_VOICES, "silent drums: %u active",
@@ -1058,7 +1107,7 @@ static void test_bank(void)
 	fm_opl_freq_to_fnum(fm_note_freq_q8(90), &block, &fnum);
 	CHECK(fm_opl_reg(&g_s.opl, 0x20 + hs) == 0x0E && fm_opl_reg(&g_s.opl, 0x40 + hs) == 0x05 &&
 			fm_opl_reg(&g_s.opl, 0x60 + hs) == 0xF8 && fm_opl_reg(&g_s.opl, 0x80 + hs) == 0x47 &&
-			fm_opl_reg(&g_s.opl, 0xE0 + hs) == 0x01 && fm_opl_reg(&g_s.opl, 0xC7) == 0x07,
+			fm_opl_reg(&g_s.opl, 0xE0 + hs) == 0x01 && fm_opl_reg(&g_s.opl, 0xC7) == (0x07 | PAN_BOTH),
 			"bank hi-hat slot: %02x %02x", fm_opl_reg(&g_s.opl, 0x20 + hs), fm_opl_reg(&g_s.opl, 0x40 + hs));
 	CHECK(fm_opl_reg(&g_s.opl, 0xA7) == (fnum & 0xFF) && (fm_opl_reg(&g_s.opl, 0xB7) & 0x1F) == ((block << 2) | (fnum >> 8)),
 			"bank hi-hat pitch %02x %02x", fm_opl_reg(&g_s.opl, 0xA7), fm_opl_reg(&g_s.opl, 0xB7));
@@ -1071,7 +1120,7 @@ static void test_bank(void)
 	fm_synth_midi(&g_s, 0x99, 35, 100);	/* acoustic bass drum: borrows 36, both slots + C6 */
 	CHECK(fm_opl_reg(&g_s.opl, 0x20 + fm_opl_slot_off(6, 0)) == 0x00 &&
 			fm_opl_reg(&g_s.opl, 0x20 + fm_opl_slot_off(6, 1)) == 0x21 &&
-			fm_opl_reg(&g_s.opl, 0x60 + fm_opl_slot_off(6, 1)) == 0xD6 && fm_opl_reg(&g_s.opl, 0xC6) == 0x08,
+			fm_opl_reg(&g_s.opl, 0x60 + fm_opl_slot_off(6, 1)) == 0xD6 && fm_opl_reg(&g_s.opl, 0xC6) == (0x08 | PAN_BOTH),
 			"bank bass drum");
 	CHECK(g_s.drum_bank == ((1u << FM_DRUM_HH) | (1u << FM_DRUM_BD)) && g_s.drum_bank_hz == 2,
 			"bank drum bits %02x %02x", g_s.drum_bank, g_s.drum_bank_hz);
@@ -1082,9 +1131,9 @@ static void test_bank(void)
 	fm_bank_apply(&st, &g_s);
 	fm_synth_midi(&g_s, 0x99, 42, 127);
 	fm_synth_midi(&g_s, 0x99, 36, 127);
-	CHECK(fm_opl_reg(&g_s.opl, 0x20 + hs) == 0x01 && fm_opl_reg(&g_s.opl, 0xC7) == 0 &&
+	CHECK(fm_opl_reg(&g_s.opl, 0x20 + hs) == 0x01 && fm_opl_reg(&g_s.opl, 0xC7) == PAN_BOTH &&
 			fm_opl_reg(&g_s.opl, 0xA7) == a7 && fm_opl_reg(&g_s.opl, 0xB7) == b7 &&
-			fm_opl_reg(&g_s.opl, 0xC6) == 0x0C && g_s.drum_bank == 0 && g_s.drum_bank_hz == 0,
+			fm_opl_reg(&g_s.opl, 0xC6) == (0x0C | PAN_BOTH) && g_s.drum_bank == 0 && g_s.drum_bank_hz == 0,
 			"built-in drums back: %02x %02x", fm_opl_reg(&g_s.opl, 0x20 + hs), fm_opl_reg(&g_s.opl, 0xA7));
 	fm_synth_silence(&g_s);
 	fm_synth_rhythm(&g_s, false);
@@ -1104,16 +1153,18 @@ static void test_bank(void)
 	fm_bank_apply(&st, &g_s);
 	fm_synth_midi(&g_s, 0xC0, 10, 0);
 	fm_synth_midi(&g_s, 0x90, 60, 64);	/* s_att[64] = 16 steps */
-	CHECK(fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(0, 0)) == 0x04 + 16 &&
-			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(0, 1)) == 0x08 + 16, "additive: both scaled");
+	unsigned va = last_voice();
+	CHECK(fm_opl_reg(&g_s.opl, vreg(0x40, va, 0)) == 0x04 + 16 &&
+			fm_opl_reg(&g_s.opl, vreg(0x40, va, 1)) == 0x08 + 16, "additive: both scaled");
 	fm_synth_midi(&g_s, 0xC1, 11, 0);
 	fm_synth_midi(&g_s, 0x91, 60, 64);
-	CHECK(fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 0)) == 0x04 &&
-			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 1)) == 0x08 + 16, "carrier-level flag: %02x",
-			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 0)));
+	unsigned vc = last_voice();
+	CHECK(fm_opl_reg(&g_s.opl, vreg(0x40, vc, 0)) == 0x04 &&
+			fm_opl_reg(&g_s.opl, vreg(0x40, vc, 1)) == 0x08 + 16, "carrier-level flag: %02x",
+			fm_opl_reg(&g_s.opl, vreg(0x40, vc, 0)));
 	fm_synth_midi(&g_s, 0xB1, 7, 64);	/* CC7 too, while held */
-	CHECK(fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 0)) == 0x04 &&
-			fm_opl_reg(&g_s.opl, 0x40 + fm_opl_slot_off(1, 1)) == 0x08 + 32, "carrier-level flag CC7");
+	CHECK(fm_opl_reg(&g_s.opl, vreg(0x40, vc, 0)) == 0x04 &&
+			fm_opl_reg(&g_s.opl, vreg(0x40, vc, 1)) == 0x08 + 32, "carrier-level flag CC7");
 	fm_synth_silence(&g_s);
 
 	/* a repeated program replaces the earlier entry, in the same pool slot */
@@ -1143,6 +1194,258 @@ static void test_bank(void)
 	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_E_ENTRY && st.nmel == 0 &&
 			!fm_bank_instr(&st.b, false, 1), "bad entry");
 }
+
+/* v2 bank files: chip byte, 4-op entries (two pool entries), OPL3 pan bits */
+static uint8_t g_b2[FM_BANK_HDR2 + 6 * FM_BANK_ENTRY4];
+static uint32_t g_b2_len;
+
+static void b2_begin(uint8_t chip)
+{
+	memset(g_b2, 0, sizeof(g_b2));
+	memcpy(g_b2, "FMBK", 4);
+	g_b2[4] = 2;
+	g_b2[8] = chip;
+	g_b2_len = FM_BANK_HDR2;
+}
+
+static void b2_add(uint8_t kind, uint8_t idx, const fm_patch_t *p, const fm_patch_t *p34, int8_t tr,
+		uint8_t flags)
+{
+	uint8_t *e = g_b2 + g_b2_len;
+	e[0] = kind;
+	e[1] = idx;
+	memcpy(e + 2, p->r, FM_PATCH_BYTES);
+	if (p34)
+		memcpy(e + 2 + FM_PATCH_BYTES, p34->r, FM_PATCH_BYTES);
+	e += p34 ? 2 + 2 * FM_PATCH_BYTES : 2 + FM_PATCH_BYTES;
+	e[0] = (uint8_t)tr;
+	e[1] = 0;
+	e[2] = flags;
+	g_b2_len += p34 ? FM_BANK_ENTRY4 : FM_BANK_ENTRY;
+	g_b2[6]++;
+}
+
+static void test_bank_v2(void)
+{
+	static fm_bank_store_t st;
+	static fm_instr_t pool[FM_BANK_MAX];
+	fm_bank_hdr_t h;
+	fm_patch_t a = g_fm_patches[0].p, b = g_fm_patches[5].p;
+
+	a.r[FM_P_FBCNT] = 0x20 | 0x07;	/* right only, FB 3, additive */
+	b.r[FM_P_FBCNT] = 0x10 | 0x01;	/* left only, CNT 1 */
+
+	/* the v1 header reads as OPL2 */
+	bk_begin(0);
+	bk_add(0, 1, &a, 0, 0);
+	CHECK(fm_bank_header(g_bk, g_bk_len, &h) == FM_BANK_OK && h.version == 1 && h.len == FM_BANK_HDR &&
+			h.chip == FM_BANK_CHIP_OPL2 && h.count == 1, "v1 header");
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_bk, g_bk_len) == FM_BANK_OK && st.used == 1 &&
+			pool[0].p.r[FM_P_FBCNT] == 0x07, "v1: pan bits masked %02x", pool[0].p.r[FM_P_FBCNT]);
+
+	/* an OPL3 bank: a 2-op entry, then a 4-op one */
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(0, 7, &a, NULL, 0, 0);
+	b2_add(FM_BANK_K_4OP, 9, &a, &b, -12, FM_INSTR_CARRIER_LEVEL | FM_INSTR_4OP);
+	CHECK(fm_bank_header(g_b2, g_b2_len, &h) == FM_BANK_OK && h.version == 2 && h.len == FM_BANK_HDR2 &&
+			h.chip == FM_BANK_CHIP_OPL3 && h.count == 2 && fm_bank_entry_len(&h, 3) == FM_BANK_ENTRY4 &&
+			fm_bank_entry_len(&h, 1) == FM_BANK_ENTRY && fm_bank_entry_len(&h, 4) == 0, "v2 header");
+#if FM_OPL3
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK, "OPL3 bank loads");
+	const fm_instr_t *i7 = fm_bank_instr(&st.b, false, 7), *i9 = fm_bank_instr(&st.b, false, 9);
+	CHECK(st.chip == FM_BANK_CHIP_OPL3 && st.nmel == 2 && st.used == 3 && i7 == &pool[0] && i9 == &pool[1],
+			"4-op takes two entries: nmel %u used %u", st.nmel, st.used);
+	CHECK(i7->flags == 0 && i7->p.r[FM_P_FBCNT] == 0x27, "2-op keeps its pan bits: %02x", i7->p.r[FM_P_FBCNT]);
+	CHECK(i9->flags == (FM_INSTR_CARRIER_LEVEL | FM_INSTR_4OP) && i9->transpose == -12 &&
+			!memcmp(i9->p.r, a.r, FM_PATCH_BYTES) && !memcmp(i9[1].p.r, b.r, FM_PATCH_BYTES) &&
+			i9[1].flags == 0, "4-op: halves and flags %02x", i9->flags);
+	/* a stray 4-op flag on a 2-op entry is dropped */
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(0, 7, &a, NULL, 0, FM_INSTR_4OP);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK && pool[0].flags == 0,
+			"2-op entry cannot claim 4-op");
+	/* a repeat of another size moves to fresh entries */
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(0, 7, &a, NULL, 0, 0);
+	b2_add(FM_BANK_K_4OP, 7, &b, &a, 0, 0);
+	b2_add(FM_BANK_K_4OP, 7, &a, &b, 5, 0);	/* same size: same place */
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK && st.nmel == 1 && st.used == 3 &&
+			fm_bank_instr(&st.b, false, 7) == &pool[1] && pool[1].transpose == 5 &&
+			!memcmp(pool[2].p.r, b.r, FM_PATCH_BYTES), "repeat 2-op -> 4-op: used %u", st.used);
+	CHECK(fm_bank_load(&st, pool, 2, g_b2, g_b2_len) == FM_BANK_E_FULL && st.used == 0, "4-op needs two");
+	/* a 4-op percussion entry */
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(FM_BANK_K_4OP | FM_BANK_K_PERC, 38, &a, &b, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK && st.nperc == 1 &&
+			(fm_bank_instr(&st.b, true, 38)->flags & FM_INSTR_4OP), "4-op drum");
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len - 1) == FM_BANK_E_SHORT && st.used == 0,
+			"4-op truncated");
+#else
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_E_CHIP && st.nmel == 0,
+			"OPL3 bank refused without OPL3");
+#endif
+	/* an OPL2 v2 bank: pan bits masked, no 4-op entries */
+	b2_begin(FM_BANK_CHIP_OPL2);
+	b2_add(0, 7, &a, NULL, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK && st.chip == FM_BANK_CHIP_OPL2 &&
+			pool[0].p.r[FM_P_FBCNT] == 0x07, "OPL2 v2: pan masked");
+	b2_add(FM_BANK_K_4OP, 9, &a, &b, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_E_ENTRY && st.nmel == 0,
+			"4-op in an OPL2 bank");
+	/* unknown chips, versions, short headers */
+	b2_begin(1);	/* dual OPL2 */
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_E_CHIP, "dual OPL2 refused");
+	b2_begin(FM_BANK_CHIP_OPL2);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, FM_BANK_HDR2 - 1) == FM_BANK_E_MAGIC, "short v2 header");
+	g_b2[4] = 3;
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_E_MAGIC, "version 3");
+	b2_begin(FM_BANK_CHIP_OPL2);
+	b2_add(4, 1, &a, NULL, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_E_ENTRY, "unknown kind");
+}
+
+#if FM_OPL3
+/* the MIDI synth on OPL3: 18 voices, 4-op instruments on channel pairs, pan */
+static void test_opl3_synth(void)
+{
+	static fm_bank_store_t st;
+	static fm_instr_t pool[FM_BANK_MAX];
+	static int16_t buf[2 * FM_BLOCK_MAX];
+	fm_patch_t org = g_fm_patches[2].p, h1, h2, left;
+	unsigned v, i;
+
+	/* the chip stays an OPL2 until the first note (a capture may follow init) */
+	midi_setup();
+	CHECK(!fm_opl_opl3(&g_s.opl), "NEW set at init");
+	fm_synth_drum(&g_s, FM_DRUM_BD, 100);		/* drums alone: no */
+	fm_synth_rhythm(&g_s, true);
+	CHECK(!fm_opl_opl3(&g_s.opl) && (fm_opl_reg(&g_s.opl, 0xC6) & 0x30) == 0x30,
+			"rhythm: NEW %d, C6 %02x", fm_opl_opl3(&g_s.opl), fm_opl_reg(&g_s.opl, 0xC6));
+	fm_synth_rhythm(&g_s, false);
+	fm_synth_midi(&g_s, 0x90, 60, 100);
+	CHECK(fm_opl_opl3(&g_s.opl), "NEW not set by a note");
+	/* 2-op notes keep the pairable channels free: the second bank's 6-8 first */
+	CHECK(last_voice() == 15, "first note on channel %u", last_voice());
+
+	/* 18 voices, then stealing */
+	midi_setup();
+	fm_synth_program(&g_s, 0, &org);
+	for (i = 0; i < FM_VOICES; i++)
+		fm_synth_note_on(&g_s, 0, 40 + i, 100);
+	render(buf, FM_BLOCK_MAX);
+	CHECK(fm_synth_active(&g_s) == 18 && g_s.steals == 0, "18 voices: %u active, %u steals",
+			fm_synth_active(&g_s), g_s.steals);
+	fm_synth_note_on(&g_s, 0, 90, 100);
+	CHECK(g_s.steals == 1 && voice_of(0, 40) == FM_VOICES, "19th note: %u steals", g_s.steals);
+	fm_synth_silence(&g_s);
+
+	/* a bank: program 1 is 4-op, algorithm 3 (CNT 1, 1: op1 + op2->op3 + op4) */
+	h1 = org;
+	h2 = org;
+	h1.r[FM_P_FBCNT] = 0x01 | (5 << 1);
+	h2.r[FM_P_FBCNT] = 0x01;
+	h2.r[FM_P_MCHAR] = 0x24;		/* tell the halves apart */
+	h1.r[FM_P_MKSLTL] = 0x05;
+	h1.r[FM_P_CKSLTL] = 0x06;
+	h2.r[FM_P_MKSLTL] = 0x07;
+	h2.r[FM_P_CKSLTL] = 0x08;
+	left = org;
+	left.r[FM_P_FBCNT] = (uint8_t)((org.r[FM_P_FBCNT] & 0x0F) | 0x10);	/* its own pan: left */
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(0, 0, &org, NULL, 0, 0);
+	b2_add(FM_BANK_K_4OP, 1, &h1, &h2, 0, 0);
+	b2_add(0, 2, &left, NULL, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK, "load");
+	midi_setup();
+	fm_synth_program(&g_s, 0, NULL);
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0xC0, 1, 0);
+	fm_synth_midi(&g_s, 0x90, 60, 64);		/* s_att[64] = 16 steps */
+	v = last_voice();
+	CHECK(v % 9 < 3 && g_s.v[v].patch34 && (fm_opl_reg(&g_s.opl, FM_OPL_R_4OP) >> (v % 9 + (v >= 9 ? 3 : 0)) & 1),
+			"4-op voice %u, 0x104 %02x", v, fm_opl_reg(&g_s.opl, FM_OPL_R_4OP));
+	CHECK(fm_opl_reg(&g_s.opl, vreg(0x20, v + 3, 0)) == 0x24 &&
+			fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC0 + v % 9)) == (0x0B | 0x30) &&
+			fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC3 + v % 9)) == (0x01 | 0x30),
+			"4-op halves / C0");
+	/* velocity on the heard operators of algorithm 3: op1, op3, op4, not op2 */
+	CHECK(fm_opl_reg(&g_s.opl, vreg(0x40, v, 0)) == 0x05 + 16 && fm_opl_reg(&g_s.opl, vreg(0x40, v, 1)) == 0x06 &&
+			fm_opl_reg(&g_s.opl, vreg(0x40, v + 3, 0)) == 0x07 + 16 &&
+			fm_opl_reg(&g_s.opl, vreg(0x40, v + 3, 1)) == 0x08 + 16, "4-op levels %02x %02x %02x %02x",
+			fm_opl_reg(&g_s.opl, vreg(0x40, v, 0)), fm_opl_reg(&g_s.opl, vreg(0x40, v, 1)),
+			fm_opl_reg(&g_s.opl, vreg(0x40, v + 3, 0)), fm_opl_reg(&g_s.opl, vreg(0x40, v + 3, 1)));
+	fm_synth_midi(&g_s, 0xB0, 7, 64);		/* CC7 relevels all four */
+	CHECK(fm_opl_reg(&g_s.opl, vreg(0x40, v, 0)) == 0x05 + 32 && fm_opl_reg(&g_s.opl, vreg(0x40, v, 1)) == 0x06 &&
+			fm_opl_reg(&g_s.opl, vreg(0x40, v + 3, 1)) == 0x08 + 32, "4-op CC7");
+	render(buf, FM_BLOCK_MAX);
+	CHECK(fm_synth_active(&g_s) == 1 && peak_of(buf, FM_BLOCK_MAX) > 100, "4-op voice silent");
+	fm_synth_midi(&g_s, 0x90, 60, 64);		/* retrigger: the same pair */
+	CHECK(last_voice() == v && g_s.steals == 0, "4-op retrigger: voice %u", last_voice());
+	fm_synth_midi(&g_s, 0x80, 60, 0);
+	CHECK(!g_s.v[v].keyed && !(fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xB0 + v % 9)) & 0x20),
+			"4-op note off");
+	fm_synth_silence(&g_s);
+
+	/* six pairs: six 4-op notes, the seventh steals the oldest pair; 2-op notes
+	 * meanwhile take the six channels that cannot pair, leaving the pairs be */
+	midi_setup();
+	fm_synth_program(&g_s, 0, NULL);
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0xC0, 1, 0);
+	for (i = 0; i < 6; i++)
+		fm_synth_midi(&g_s, 0x90, (uint8_t)(50 + i), 100);
+	CHECK(fm_opl_reg(&g_s.opl, FM_OPL_R_4OP) == 0x3F && g_s.steals == 0, "six pairs: 0x104 %02x",
+			fm_opl_reg(&g_s.opl, FM_OPL_R_4OP));
+	fm_synth_midi(&g_s, 0xC1, 0, 0);
+	for (i = 0; i < 6; i++)
+		fm_synth_midi(&g_s, 0x91, (uint8_t)(70 + i), 100);
+	render(buf, FM_BLOCK_MAX);
+	CHECK(fm_opl_reg(&g_s.opl, FM_OPL_R_4OP) == 0x3F && g_s.steals == 0 && fm_synth_active(&g_s) == 12,
+			"2-op beside pairs: %u active, %u steals", fm_synth_active(&g_s), g_s.steals);
+	v = voice_of(0, 50);
+	fm_synth_midi(&g_s, 0x90, 60, 100);
+	CHECK(g_s.steals == 1 && voice_of(0, 50) == FM_VOICES && last_voice() == v &&
+			fm_opl_reg(&g_s.opl, FM_OPL_R_4OP) == 0x3F, "7th 4-op note took voice %u (want %u)", last_voice(), v);
+	/* a 2-op note with every channel held steals the oldest -- a pair, now 2-op */
+	fm_synth_midi(&g_s, 0x91, 80, 100);
+	v = voice_of(0, 51);
+	CHECK(v == FM_VOICES && g_s.steals == 2 && fm_opl_reg(&g_s.opl, FM_OPL_R_4OP) != 0x3F &&
+			!g_s.v[last_voice()].patch34, "2-op note broke a pair: 0x104 %02x", fm_opl_reg(&g_s.opl, FM_OPL_R_4OP));
+	fm_synth_silence(&g_s);
+
+	/* pan: CC10 in three zones, followed while notes sound; an instrument's own pan wins */
+	midi_setup();
+	fm_opl_stereo(&g_s.opl, true);
+	fm_synth_midi(&g_s, 0xB0, 10, 0);
+	fm_synth_midi(&g_s, 0x90, 69, 127);
+	v = last_voice();
+	CHECK((fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC0 + v % 9)) & 0x30) == 0x10, "CC10 0: left");
+	render(buf, FM_BLOCK_MAX);
+	render(buf, FM_BLOCK_MAX);
+	{
+		int pl = 0, pr = 0;
+		for (i = 0; i < FM_BLOCK_MAX; i++) {
+			if (abs(buf[2 * i]) > pl) pl = abs(buf[2 * i]);
+			if (abs(buf[2 * i + 1]) > pr) pr = abs(buf[2 * i + 1]);
+		}
+		CHECK(pl > 1000 && pr == 0, "left-panned note: L %d R %d", pl, pr);
+	}
+	fm_synth_midi(&g_s, 0xB0, 10, 64);
+	CHECK((fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC0 + v % 9)) & 0x30) == 0x30, "CC10 64: both");
+	fm_synth_midi(&g_s, 0xB0, 10, 127);
+	CHECK((fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC0 + v % 9)) & 0x30) == 0x20, "CC10 127: right");
+	fm_synth_program(&g_s, 1, NULL);
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0xC1, 2, 0);
+	fm_synth_midi(&g_s, 0x91, 69, 127);
+	v = last_voice();
+	fm_synth_midi(&g_s, 0xB1, 10, 127);
+	CHECK((fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC0 + v % 9)) & 0x30) == 0x10,
+			"instrument pan overridden by CC10");
+	fm_synth_silence(&g_s);
+	fm_opl_stereo(&g_s.opl, false);
+}
+#endif
 
 /* a hand-built DRO v2: sine A4 on channel 0, 1000 ms, key off, 300 ms */
 static void test_dro(void)
@@ -1774,6 +2077,10 @@ int main(void)
 	printf("test_smf_misc\n");    test_smf_misc();
 	printf("test_smf_stream\n");  test_smf_stream();
 	printf("test_bank\n");        test_bank();
+	printf("test_bank_v2\n");     test_bank_v2();
+#if FM_OPL3
+	printf("test_opl3_synth\n");  test_opl3_synth();
+#endif
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
 	return g_fail;
 }

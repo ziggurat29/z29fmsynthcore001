@@ -109,7 +109,88 @@ static const struct {
 
 static void wr(fm_synth_t *s, unsigned reg, unsigned val)
 {
-	fm_opl_write(&s->opl, (uint8_t)reg, (uint8_t)val);
+	fm_opl_write(&s->opl, (uint16_t)reg, (uint8_t)val);
+}
+
+/* a channel register (base 0xA0 / 0xB0 / 0xC0) and an operator register (base
+ * 0x20 .. 0xE0, k 0 modulator, 1 carrier), in the channel's register bank */
+static unsigned ch_reg(unsigned base, unsigned c)
+{
+	return fm_opl_chan_bank(c) + base + c % FM_OPL_CHANNELS_BANK;
+}
+
+static unsigned op_reg(unsigned base, unsigned c, unsigned k)
+{
+	return fm_opl_chan_bank(c) + base + fm_opl_slot_off(c, k);
+}
+
+/* A 0xC0 byte: feedback and CNT, and on an OPL3 build the pan bits (5 right,
+ * 4 left) -- the instrument's own, else the MIDI channel's CC10 in three
+ * zones. Always written, so a channel set up before the chip is switched to
+ * OPL3 is not left unconnected (silent) when it is. */
+static unsigned c0_byte(const fm_synth_t *s, unsigned chan, unsigned fbcnt)
+{
+#if FM_OPL3
+	unsigned pan = fbcnt & 0x30u;
+
+	if (!pan) {
+		unsigned p = s->ch[chan].pan;
+		pan = p < 43u ? 0x10u : p > 84u ? 0x20u : 0x30u;
+	}
+	return (fbcnt & 0x0Fu) | pan;
+#else
+	(void)s;
+	(void)chan;
+	return fbcnt & 0x0Fu;
+#endif
+}
+
+static bool rhythm_on(const fm_synth_t *s)
+{
+	return s->nvoices < FM_VOICES;
+}
+
+#if FM_OPL3
+/* 0x104 bit of the 4-op pair a channel can belong to, or -1 */
+static int pair_bit(unsigned c)
+{
+	unsigned cl = c % FM_OPL_CHANNELS_BANK;
+	return cl >= 6u ? -1 : (int)(cl % 3u + (c >= FM_OPL_CHANNELS_BANK ? 3u : 0u));
+}
+#endif
+
+/* channel c is half of a 4-op pair now */
+static bool pair_on(const fm_synth_t *s, unsigned c)
+{
+#if FM_OPL3
+	int b = pair_bit(c);
+	return b >= 0 && ((fm_opl_reg(&s->opl, FM_OPL_R_4OP) >> b) & 1u);
+#else
+	(void)s;
+	(void)c;
+	return false;
+#endif
+}
+
+/* the voice channel c belongs to: itself, or the lower channel of its pair */
+static unsigned owner(const fm_synth_t *s, unsigned c)
+{
+	return pair_on(s, c) && c % FM_OPL_CHANNELS_BANK >= 3u ? c - 3u : c;
+}
+
+/* channel c can carry a melodic voice now (the second bank needs OPL3 on;
+ * rhythm mode has 6-8) */
+static bool chan_usable(const fm_synth_t *s, unsigned c)
+{
+	if (c >= FM_OPL_CHANNELS_BANK && !fm_opl_opl3(&s->opl))
+		return false;
+	return !(rhythm_on(s) && c >= 6u && c < FM_OPL_CHANNELS_BANK);
+}
+
+/* voice i is a melodic voice of its own (usable, and not a pair's upper half) */
+static bool melodic(const fm_synth_t *s, unsigned i)
+{
+	return chan_usable(s, i) && owner(s, i) == i;
 }
 
 static void chan_defaults(fm_midi_chan_t *ch)
@@ -218,9 +299,10 @@ static const fm_instr_t *perc_instr(const fm_synth_t *s, unsigned note, unsigned
 	return ins;
 }
 
-/* the instrument a note on this channel plays; *transpose / *fixed from the bank */
+/* the instrument a note on this channel plays; *transpose / *fixed from the
+ * bank; *p34 = operators 3-4 of a 4-op instrument, else NULL */
 static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned note, int *transpose,
-		unsigned *fixed, unsigned *flags)
+		unsigned *fixed, unsigned *flags, const fm_patch_t **p34)
 {
 	const fm_midi_chan_t *ch = &s->ch[chan];
 	const fm_instr_t *ins = NULL;
@@ -228,19 +310,24 @@ static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned
 	*transpose = 0;
 	*fixed = 0;
 	*flags = 0;
+	*p34 = NULL;
 	if (chan == FM_DRUM_CHAN && s->drums == FM_DRUMS_MELODIC) {
 		ins = perc_instr(s, note, fixed, transpose);
 		if (!ins)
 			return NULL;
-		*flags = ins->flags;
-		return &ins->p;
-	} else if (ch->patch)
+	} else if (ch->patch) {
 		return ch->patch;
-	else if (!(ins = fm_bank_instr(s->bank, false, ch->program)))
+	} else if (!(ins = fm_bank_instr(s->bank, false, ch->program))) {
 		return &g_fm_patches[s_family[ch->program >> 3]].p;
-	*transpose = ins->transpose;
-	*fixed = ins->fixed;
-	*flags = ins->flags;
+	} else {
+		*transpose = ins->transpose;
+		*fixed = ins->fixed;
+	}
+	*flags = ins->flags & ~FM_INSTR_4OP;
+#if FM_OPL3
+	if (ins->flags & FM_INSTR_4OP)
+		*p34 = &ins[1].p;	/* sparse bank pool: the next entry (fm_bank.h) */
+#endif
 	return &ins->p;
 }
 
@@ -258,26 +345,55 @@ static unsigned level_att(const fm_synth_t *s, unsigned chan, unsigned vel)
 	return (unsigned)s_att[vel & 0x7Fu] + s_att[ch->vol] + s_att[ch->expr];
 }
 
-/* attenuation goes on the heard operator(s): the carrier, and the modulator too
- * if additive (unless the instrument asks for the carrier only) */
-static unsigned op_tl(const uint8_t *r, unsigned k, unsigned att, unsigned flags)
+/* Which operators the level goes on (bit j = operator j + 1): the heard ones.
+ * 2-op: the carrier, and the modulator too if additive (unless the instrument
+ * asks for the carrier only). 4-op: the algorithm's outputs (as fm_opl.c's
+ * s_4op_heard), whatever the flag says. */
+static unsigned heard_ops(const uint8_t *r, const uint8_t *r34, unsigned flags)
 {
-	unsigned tl = r[FM_P_MKSLTL + k];
-	return (k == 1 || ((r[FM_P_FBCNT] & 1u) && !(flags & FM_INSTR_CARRIER_LEVEL))) ? tl_add(tl, att) : tl;
+	static const uint8_t s_heard4[4] = { 0x8u, 0xAu, 0x9u, 0xDu };
+
+	if (r34)
+		return s_heard4[((r[FM_P_FBCNT] & 1u) << 1) | (r34[FM_P_FBCNT] & 1u)];
+	return ((r[FM_P_FBCNT] & 1u) && !(flags & FM_INSTR_CARRIER_LEVEL)) ? 3u : 2u;
 }
 
-/* patch -> one OPL channel's operator and C0 registers */
-static void write_patch(fm_synth_t *s, unsigned c, const uint8_t *r, unsigned att, unsigned flags)
+/* the level registers (0x40) of voice c's operators: 2, or 4 over its pair */
+static void write_tls(fm_synth_t *s, unsigned c, const uint8_t *r, const uint8_t *r34, unsigned att,
+		unsigned flags)
 {
-	for (unsigned k = 0; k < 2; k++) {
-		unsigned off = fm_opl_slot_off(c, k);
-		wr(s, 0x20 + off, r[FM_P_MCHAR + k]);
-		wr(s, 0x40 + off, op_tl(r, k, att, flags));
-		wr(s, 0x60 + off, r[FM_P_MARDR + k]);
-		wr(s, 0x80 + off, r[FM_P_MSLRR + k]);
-		wr(s, 0xE0 + off, r[FM_P_MWAVE + k]);
+	unsigned heard = heard_ops(r, r34, flags);
+
+	for (unsigned j = 0; j < (r34 ? 4u : 2u); j++) {
+		unsigned tl = (j < 2u ? r : r34)[FM_P_MKSLTL + (j & 1u)];
+		wr(s, op_reg(0x40, j < 2u ? c : c + 3u, j & 1u), ((heard >> j) & 1u) ? tl_add(tl, att) : tl);
 	}
-	wr(s, 0xC0 + c, r[FM_P_FBCNT] & 0x0Fu);
+}
+
+/* the 0xC0 bytes of voice c (and of its pair's upper channel: its own CNT,
+ * the pan of the lower one, which is the pair's) */
+static void write_c0(fm_synth_t *s, unsigned c, unsigned chan, const uint8_t *r, const uint8_t *r34)
+{
+	wr(s, ch_reg(0xC0, c), c0_byte(s, chan, r[FM_P_FBCNT]));
+	if (r34)
+		wr(s, ch_reg(0xC0, c + 3u), c0_byte(s, chan, (r34[FM_P_FBCNT] & 0x0Fu) | (r[FM_P_FBCNT] & 0x30u)));
+}
+
+/* patch -> voice c's operator and C0 registers (r34: a 4-op patch's operators
+ * 3-4, which go to channel c + 3) */
+static void write_patch(fm_synth_t *s, unsigned c, unsigned chan, const uint8_t *r, const uint8_t *r34,
+		unsigned att, unsigned flags)
+{
+	for (unsigned j = 0; j < (r34 ? 4u : 2u); j++) {
+		const uint8_t *rj = j < 2u ? r : r34;
+		unsigned cj = j < 2u ? c : c + 3u, k = j & 1u;
+		wr(s, op_reg(0x20, cj, k), rj[FM_P_MCHAR + k]);
+		wr(s, op_reg(0x60, cj, k), rj[FM_P_MARDR + k]);
+		wr(s, op_reg(0x80, cj, k), rj[FM_P_MSLRR + k]);
+		wr(s, op_reg(0xE0, cj, k), rj[FM_P_MWAVE + k]);
+	}
+	write_tls(s, c, r, r34, att, flags);
+	write_c0(s, c, chan, r, r34);
 }
 
 /* voice pitch from its key, the channel's bend and vibrato; key bit as given */
@@ -291,20 +407,20 @@ static void voice_pitch(fm_synth_t *s, unsigned i, bool key)
 	if (ch->mod)
 		p += (int32_t)s->vib_q8 * ch->mod / 127;
 	fm_opl_freq_to_fnum(fm_pitch_freq_q8(p), &block, &fnum);
-	wr(s, 0xA0 + i, fnum & 0xFFu);
-	wr(s, 0xB0 + i, (key ? 0x20u : 0u) | (block << 2) | (fnum >> 8));
+	wr(s, ch_reg(0xA0, i), fnum & 0xFFu);
+	wr(s, ch_reg(0xB0, i), (key ? 0x20u : 0u) | (block << 2) | (fnum >> 8));
 }
 
 static bool key_is_on(const fm_synth_t *s, unsigned i)
 {
-	return (fm_opl_reg(&s->opl, (uint8_t)(0xB0 + i)) & 0x20u) != 0;
+	return (fm_opl_reg(&s->opl, (uint16_t)ch_reg(0xB0, i)) & 0x20u) != 0;
 }
 
 static void key_off(fm_synth_t *s, unsigned i)
 {
 	s->v[i].keyed = false;
 	s->v[i].sustained = false;
-	wr(s, 0xB0 + i, fm_opl_reg(&s->opl, (uint8_t)(0xB0 + i)) & ~0x20u);
+	wr(s, ch_reg(0xB0, i), fm_opl_reg(&s->opl, (uint16_t)ch_reg(0xB0, i)) & ~0x20u);
 }
 
 /* steal order: released voices, then pedal-held, then held; oldest first */
@@ -313,28 +429,109 @@ static unsigned rank(const fm_voice_t *v)
 	return !v->keyed ? 0u : v->sustained ? 1u : 2u;
 }
 
-static unsigned pick_voice(fm_synth_t *s, unsigned chan, unsigned note)
+/* what taking voice i costs: 0 free, then 1 + rank */
+static unsigned cost(const fm_synth_t *s, unsigned i)
 {
-	unsigned i, best = FM_VOICES;
+	return fm_opl_sounding(&s->opl, i) ? 1u + rank(&s->v[i]) : 0u;
+}
 
-	/* same note still sounding on this channel (mono mode: any note): retrigger it,
-	 * cutting its release as a game driver re-keying its channel does */
-	for (i = 0; i < s->nvoices; i++)
-		if (fm_opl_sounding(&s->opl, i) && s->v[i].chan == chan && (s->ch[chan].mono || s->v[i].note == note)
-				&& (best == FM_VOICES || (int32_t)(s->v[i].age - s->v[best].age) > 0))
+/* How much a free channel should be kept for something else, lowest first:
+ * a 2-op note takes a channel that cannot pair, then an unpaired one, then
+ * breaks a pair -- except the first bank's 6-8 while channel 10 plays rhythm
+ * mode, which the first drum note takes (cutting what plays there), so those
+ * come after the unpaired ones. A 4-op note takes a pair already set up
+ * first. Only OPL3 has a choice. */
+static unsigned keep(const fm_synth_t *s, unsigned c, bool four)
+{
+#if FM_OPL3
+	if (four)
+		return pair_on(s, c) ? 0u : 1u;
+	if (pair_bit(c) < 0)
+		return c < FM_OPL_CHANNELS_BANK && s->drums == FM_DRUMS_RHYTHM ? 2u : 0u;
+	return pair_on(s, c) ? 3u : 1u;
+#else
+	(void)s;
+	(void)c;
+	(void)four;
+	return 0u;
+#endif
+}
+
+/* Voice for a note: a 2-op channel, or (four) a pair's lower channel. The
+ * cheapest to take (cost); among free ones the least worth keeping, among
+ * sounding ones the oldest. Taking a channel sets the pairing it needs
+ * (0x104), keying off what played there. */
+static unsigned pick_voice(fm_synth_t *s, unsigned chan, unsigned note, bool four)
+{
+	unsigned i, best = FM_VOICES, bc = 0, bk = 0;
+	uint32_t bage = 0;
+
+	/* same note still sounding on this channel (mono mode: any note) as the same
+	 * kind of voice: retrigger it, cutting its release as a game driver
+	 * re-keying its channel does */
+	for (i = 0; i < FM_VOICES; i++)
+		if (melodic(s, i) && fm_opl_sounding(&s->opl, i) && s->v[i].chan == chan &&
+				(s->ch[chan].mono || s->v[i].note == note) && (s->v[i].patch34 != NULL) == four &&
+				(best == FM_VOICES || (int32_t)(s->v[i].age - s->v[best].age) > 0))
 			best = i;
 	if (best != FM_VOICES)
 		return best;
-	for (i = 0; i < s->nvoices; i++)
-		if (!fm_opl_sounding(&s->opl, i))
-			return i;
-	for (i = 0; i < s->nvoices; i++) {
-		const fm_voice_t *v = &s->v[i];
-		if (best == FM_VOICES || rank(v) < rank(&s->v[best]) ||
-				(rank(v) == rank(&s->v[best]) && (int32_t)(v->age - s->v[best].age) < 0))
+	for (i = 0; i < FM_VOICES; i++) {
+		unsigned c, k, o = i;
+
+		if (!chan_usable(s, i))
+			continue;
+		if (four) {
+#if FM_OPL3
+			unsigned c2;
+			if (pair_bit(i) < 0 || i % FM_OPL_CHANNELS_BANK >= 3u)
+				continue;
+			c = cost(s, i);
+			/* an unpaired upper channel is a voice of its own: both go */
+			if (!pair_on(s, i) && (c2 = cost(s, i + 3u)) != 0u &&
+					(c2 > c || (c2 == c && (int32_t)(s->v[i + 3u].age - s->v[i].age) > 0))) {
+				c = c2;
+				o = i + 3u;
+			}
+#else
+			continue;
+#endif
+		} else {
+			o = owner(s, i);
+			c = cost(s, o);
+		}
+		k = keep(s, i, four);
+		if (best == FM_VOICES || c < bc ||
+				(c == bc && (c ? (int32_t)(s->v[o].age - bage) < 0 : k < bk))) {
 			best = i;
+			bc = c;
+			bk = k;
+			bage = s->v[o].age;
+		}
 	}
-	s->steals++;
+	if (best == FM_VOICES)
+		return best;	/* (cannot happen: channel 0 is always usable) */
+	if (bc)
+		s->steals++;
+#if FM_OPL3
+	if (pair_on(s, best) != four) {
+		unsigned lo = owner(s, best), b = (unsigned)pair_bit(best);
+		uint8_t m = fm_opl_reg(&s->opl, FM_OPL_R_4OP);
+
+		if (key_is_on(s, lo))
+			key_off(s, lo);
+		if (four) {
+			if (key_is_on(s, lo + 3u))
+				key_off(s, lo + 3u);
+			s->v[lo + 3u].patch = NULL;	/* it is part of this voice now */
+			s->v[lo + 3u].patch34 = NULL;
+			wr(s, FM_OPL_R_4OP, m | (1u << b));
+		} else {
+			s->v[lo].patch34 = NULL;	/* what is left of it releases as 2-op */
+			wr(s, FM_OPL_R_4OP, m & ~(1u << b));
+		}
+	}
+#endif
 	return best;
 }
 
@@ -342,7 +539,7 @@ static void drum_note(fm_synth_t *s, unsigned note, unsigned vel);
 
 void fm_synth_note_on(fm_synth_t *s, unsigned chan, unsigned note, unsigned vel)
 {
-	const fm_patch_t *p;
+	const fm_patch_t *p, *p34;
 	fm_voice_t *v;
 	unsigned c, fixed, flags;
 	int transpose, key;
@@ -360,20 +557,25 @@ void fm_synth_note_on(fm_synth_t *s, unsigned chan, unsigned note, unsigned vel)
 		drum_note(s, note, vel);
 		return;
 	}
-	p = chan_patch(s, chan, note, &transpose, &fixed, &flags);
+	p = chan_patch(s, chan, note, &transpose, &fixed, &flags, &p34);
 	if (!p)
 		return;
 	key = fixed ? (int)fixed : (int)note + transpose;
 	if (key < 0 || key > 127)
 		return;
-	c = pick_voice(s, chan, note);
+#if FM_OPL3
+	if (!fm_opl_opl3(&s->opl))
+		wr(s, FM_OPL_R_NEW, 1u);	/* the second bank, 4-op and pan (see FM_VOICES) */
+#endif
+	c = pick_voice(s, chan, note, p34 != NULL);
 
 	/* a sounding voice releases first, so key-on is an edge: attack from where it is */
 	if (key_is_on(s, c))
 		key_off(s, c);
-	write_patch(s, c, p->r, level_att(s, chan, vel), flags);
+	write_patch(s, c, chan, p->r, p34 ? p34->r : NULL, level_att(s, chan, vel), flags);
 	v = &s->v[c];
 	v->patch = p;
+	v->patch34 = p34;
 	v->chan = (uint8_t)chan;
 	v->note = (uint8_t)note;
 	v->key = (uint8_t)key;
@@ -389,9 +591,9 @@ void fm_synth_note_off(fm_synth_t *s, unsigned chan, unsigned note)
 {
 	if (chan >= FM_CHANNELS)
 		return;
-	for (unsigned i = 0; i < s->nvoices; i++) {
+	for (unsigned i = 0; i < FM_VOICES; i++) {
 		fm_voice_t *v = &s->v[i];
-		if (!v->keyed || v->sustained || v->chan != chan || v->note != note)
+		if (!melodic(s, i) || !v->keyed || v->sustained || v->chan != chan || v->note != note)
 			continue;
 		if (s->ch[chan].sustain)
 			v->sustained = true;
@@ -402,41 +604,60 @@ void fm_synth_note_off(fm_synth_t *s, unsigned chan, unsigned note)
 
 /* ---- controllers ---- */
 
+/* voice i is sounding for MIDI channel chan (a melodic voice of its own) */
+static bool chan_voice(const fm_synth_t *s, unsigned i, unsigned chan)
+{
+	return melodic(s, i) && s->v[i].chan == chan && fm_opl_sounding(&s->opl, i);
+}
+
 static void chan_retune(fm_synth_t *s, unsigned chan)
 {
-	for (unsigned i = 0; i < s->nvoices; i++)
-		if (s->v[i].chan == chan && fm_opl_sounding(&s->opl, i))
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		if (chan_voice(s, i, chan))
 			voice_pitch(s, i, key_is_on(s, i));
 }
 
 static void chan_relevel(fm_synth_t *s, unsigned chan)
 {
-	for (unsigned i = 0; i < s->nvoices; i++) {
+	for (unsigned i = 0; i < FM_VOICES; i++) {
 		const fm_voice_t *v = &s->v[i];
-		if (v->chan != chan || !v->patch || !fm_opl_sounding(&s->opl, i))
-			continue;
-		unsigned att = level_att(s, chan, v->vel);
-		for (unsigned k = 0; k < 2; k++)
-			wr(s, 0x40 + fm_opl_slot_off(i, k), op_tl(v->patch->r, k, att, v->flags));
+		if (chan_voice(s, i, chan) && v->patch)
+			write_tls(s, i, v->patch->r, v->patch34 ? v->patch34->r : NULL, level_att(s, chan, v->vel),
+					v->flags);
 	}
+}
+
+/* CC10 moved: voices without a pan of their own follow it */
+static void chan_repan(fm_synth_t *s, unsigned chan)
+{
+#if FM_OPL3
+	for (unsigned i = 0; i < FM_VOICES; i++) {
+		const fm_voice_t *v = &s->v[i];
+		if (chan_voice(s, i, chan) && v->patch)
+			write_c0(s, i, chan, v->patch->r, v->patch34 ? v->patch34->r : NULL);
+	}
+#else
+	(void)s;
+	(void)chan;
+#endif
 }
 
 static void chan_release(fm_synth_t *s, unsigned chan, bool pedal_only)
 {
-	for (unsigned i = 0; i < s->nvoices; i++)
-		if (s->v[i].keyed && s->v[i].chan == chan && (!pedal_only || s->v[i].sustained))
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		if (melodic(s, i) && s->v[i].keyed && s->v[i].chan == chan && (!pedal_only || s->v[i].sustained))
 			key_off(s, i);
 }
 
 /* all sound off: key off with the fastest release (the next note rewrites the patch) */
 static void chan_cut(fm_synth_t *s, unsigned chan)
 {
-	for (unsigned i = 0; i < s->nvoices; i++)
-		if (s->v[i].chan == chan && fm_opl_sounding(&s->opl, i)) {
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		if (chan_voice(s, i, chan)) {
 			key_off(s, i);
-			for (unsigned k = 0; k < 2; k++) {
-				unsigned r = 0x80u + fm_opl_slot_off(i, k);
-				wr(s, r, fm_opl_reg(&s->opl, (uint8_t)r) | 0x0Fu);
+			for (unsigned j = 0; j < (s->v[i].patch34 ? 4u : 2u); j++) {
+				unsigned r = op_reg(0x80, j < 2u ? i : i + 3u, j & 1u);
+				wr(s, r, fm_opl_reg(&s->opl, (uint16_t)r) | 0x0Fu);
 			}
 		}
 }
@@ -495,7 +716,10 @@ void fm_synth_cc(fm_synth_t *s, unsigned chan, unsigned cc, unsigned val)
 			ch->expr = (uint8_t)val;
 		chan_relevel(s, chan);
 		break;
-	case 10:  ch->pan = (uint8_t)val; break;
+	case 10:
+		ch->pan = (uint8_t)val;
+		chan_repan(s, chan);
+		break;
 	case 64: {
 		bool on = val >= 64u;
 		if (ch->sustain && !on)
@@ -530,8 +754,8 @@ void fm_synth_cc(fm_synth_t *s, unsigned chan, unsigned cc, unsigned val)
 	case 123:
 	case 124:
 	case 125:	/* all notes off (also omni changes); the pedal still holds */
-		for (unsigned i = 0; i < s->nvoices; i++)
-			if (s->v[i].keyed && !s->v[i].sustained && s->v[i].chan == chan) {
+		for (unsigned i = 0; i < FM_VOICES; i++)
+			if (melodic(s, i) && s->v[i].keyed && !s->v[i].sustained && s->v[i].chan == chan) {
 				if (ch->sustain)
 					s->v[i].sustained = true;
 				else
@@ -577,10 +801,10 @@ void fm_synth_all_off(fm_synth_t *s)
 {
 	for (unsigned c = 0; c < FM_CHANNELS; c++)
 		s->ch[c].sustain = false;
-	for (unsigned i = 0; i < s->nvoices; i++)
-		if (s->v[i].keyed)
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		if (melodic(s, i) && s->v[i].keyed)
 			key_off(s, i);
-	if (s->nvoices < FM_VOICES)
+	if (rhythm_on(s))
 		wr(s, 0xBD, fm_opl_reg(&s->opl, 0xBD) & ~0x1Fu);
 }
 
@@ -606,8 +830,8 @@ unsigned fm_synth_active(const fm_synth_t *s)
 unsigned fm_synth_keyed(const fm_synth_t *s)
 {
 	unsigned n = 0;
-	for (unsigned i = 0; i < s->nvoices; i++)
-		n += s->v[i].keyed ? 1u : 0u;
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		n += melodic(s, i) && s->v[i].keyed ? 1u : 0u;
 	return n;
 }
 
@@ -618,8 +842,8 @@ void fm_synth_render(fm_synth_t *s, int16_t *out, unsigned n)
 	s->lfo += s->lfo_inc * n;
 	t = s->lfo >> 22;	/* triangle, -256..255 */
 	s->vib_q8 = (int16_t)(((t < 512u ? (int)t - 256 : 767 - (int)t) * FM_MOD_DEPTH_Q8) / 256);
-	for (unsigned i = 0; i < s->nvoices; i++)
-		if (s->v[i].patch && s->ch[s->v[i].chan].mod && fm_opl_sounding(&s->opl, i))
+	for (unsigned i = 0; i < FM_VOICES; i++)
+		if (s->v[i].patch && s->ch[s->v[i].chan].mod && melodic(s, i) && fm_opl_sounding(&s->opl, i))
 			voice_pitch(s, i, key_is_on(s, i));
 	fm_opl_render(&s->opl, out, n);
 }
@@ -675,7 +899,8 @@ static void drum_builtin(fm_synth_t *s, unsigned d)
 	for (unsigned i = 0; i < sizeof(s_drum_ops) / sizeof(s_drum_ops[0]); i++)
 		if (s_drum_ops[i].ch == s_drum_map[d].ch && (d == FM_DRUM_BD || s_drum_ops[i].op == s_drum_map[d].op))
 			drum_slot(s, s_drum_ops[i].ch, s_drum_ops[i].op, s_drum_ops[i].r);
-	wr(s, 0xC0 + s_drum_map[d].ch, d == FM_DRUM_BD ? 0x0Cu : 0x00u);	/* bass drum: FM, feedback 6 */
+	/* bass drum: FM, feedback 6 */
+	wr(s, 0xC0 + s_drum_map[d].ch, c0_byte(s, FM_DRUM_CHAN, d == FM_DRUM_BD ? 0x0Cu : 0x00u));
 	s->drum_tl[d] = fm_opl_reg(&s->opl, 0x40 + fm_opl_slot_off(s_drum_map[d].ch, s_drum_map[d].op));
 	s->drum_bank &= (uint8_t)~(1u << d);
 }
@@ -694,7 +919,7 @@ static void drum_patch(fm_synth_t *s, unsigned d, const uint8_t *p)
 			r[j] = p[FM_P_MCHAR + 2u * j + k];
 		drum_slot(s, s_drum_map[d].ch, d == FM_DRUM_BD ? k : s_drum_map[d].op, r);
 	}
-	wr(s, 0xC0 + s_drum_map[d].ch, p[FM_P_FBCNT] & 0x0Fu);
+	wr(s, 0xC0 + s_drum_map[d].ch, c0_byte(s, FM_DRUM_CHAN, p[FM_P_FBCNT]));
 	s->drum_tl[d] = p[d == FM_DRUM_BD ? FM_P_CKSLTL : FM_P_MKSLTL];
 	s->drum_bank |= (uint8_t)(1u << d);
 }
@@ -709,9 +934,10 @@ void fm_synth_rhythm(fm_synth_t *s, bool on)
 		s->nvoices = FM_VOICES;
 		return;
 	}
-	for (i = 6; i < FM_VOICES; i++) {
+	for (i = 6; i < FM_OPL_CHANNELS_BANK; i++) {
 		key_off(s, i);
 		s->v[i].patch = NULL;
+		s->v[i].patch34 = NULL;
 	}
 	for (i = 0; i < FM_DRUMS; i++)
 		drum_builtin(s, i);
@@ -719,7 +945,7 @@ void fm_synth_rhythm(fm_synth_t *s, bool on)
 		set_drum_pitch(s, i, s_drum_hz_q8[i]);
 	s->drum_bank_hz = 0;
 	wr(s, 0xBD, bd | FM_RHY_ON);
-	s->nvoices = 6;
+	s->nvoices = FM_VOICES - 3u;
 }
 
 /* hit with extra attenuation (TL steps) */

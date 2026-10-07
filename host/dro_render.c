@@ -1,14 +1,16 @@
-/* Host harness: render a DOSBox .DRO capture through the OPL2 core to WAV.
+/* Host harness: render a DOSBox .DRO capture through the OPL core to WAV.
  *
- *   dro_render IN.dro OUT.wav [rate_hz]
+ *   dro_render IN.dro OUT.wav [rate_hz] [-r rate_hz] [-s]
  *
  * rate defaults to 44100 (DOSBox's WAV capture rate, for side-by-side
- * comparison). Writes 16-bit mono and renders 2 s past the end of the
- * capture (release tails).
+ * comparison; the board runs at 32000). Writes 16-bit mono, or with -s
+ * stereo (OPL3 panning, as the board plays it), and renders 2 s past the
+ * end of the capture (release tails).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include "fm_dro.h"
 
 static fm_opl_t g_o;
@@ -21,23 +23,34 @@ static void put32(uint32_t v) { put16((uint16_t)v); put16((uint16_t)(v >> 16)); 
 int main(int argc, char **argv)
 {
 	static uint8_t img[4u << 20];
-	uint32_t fs = 44100u, n = 0, tail;
+	uint32_t fs = 44100u, n = 0, tail, ch = 1;
 	size_t len;
 	FILE *in;
 	int rc;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s IN.dro OUT.wav [rate_hz]\n", argv[0]);
+		fprintf(stderr, "usage: %s IN.dro OUT.wav [rate_hz] [-r rate_hz] [-s]\n", argv[0]);
 		return 2;
 	}
-	if (argc > 3)
-		fs = (uint32_t)atoi(argv[3]);
+	for (int i = 3; i < argc; i++) {
+		if (!strcmp(argv[i], "-s"))
+			ch = 2;
+		else if (!strcmp(argv[i], "-r") && i + 1 < argc)
+			fs = (uint32_t)atoi(argv[++i]);
+		else if (argv[i][0] >= '0' && argv[i][0] <= '9')
+			fs = (uint32_t)atoi(argv[i]);
+		else {
+			fprintf(stderr, "unknown option %s\n", argv[i]);
+			return 2;
+		}
+	}
 	in = fopen(argv[1], "rb");
 	if (!in) { perror(argv[1]); return 1; }
 	len = fread(img, 1, sizeof img, in);
 	fclose(in);
 
 	fm_opl_init(&g_o, fs << 8);
+	fm_opl_stereo(&g_o, ch == 2);
 	rc = fm_dro_open(&g_d, img, (uint32_t)len, fs << 8);
 	if (rc) {
 		fprintf(stderr, "%s: not a usable DRO v2 (error %d)\n", argv[1], rc);
@@ -48,22 +61,23 @@ int main(int argc, char **argv)
 	g_f = fopen(argv[2], "wb");
 	if (!g_f) { perror(argv[2]); return 1; }
 	fwrite("RIFF\0\0\0\0WAVEfmt ", 1, 16, g_f);
-	put32(16); put16(1); put16(1); put32(fs); put32(fs * 2); put16(2); put16(16);
+	put32(16); put16(1); put16((uint16_t)ch); put32(fs); put32(fs * 2u * ch); put16((uint16_t)(2u * ch)); put16(16);
 	fwrite("data\0\0\0\0", 1, 8, g_f);
 
 	tail = 2u * fs;
 	while (!fm_dro_done(&g_d) || tail) {
-		int16_t buf[FM_BLOCK_MAX];
+		int16_t buf[2 * FM_BLOCK_MAX];
 		if (fm_dro_done(&g_d))
 			tail = tail > FM_BLOCK_MAX ? tail - FM_BLOCK_MAX : 0;
 		fm_dro_render(&g_d, &g_o, buf, FM_BLOCK_MAX);
-		for (unsigned i = 0; i < FM_BLOCK_MAX; i++)
+		for (unsigned i = 0; i < ch * FM_BLOCK_MAX; i++)
 			put16((uint16_t)buf[i]);
 		n += FM_BLOCK_MAX;
 	}
-	fseek(g_f, 4, SEEK_SET); put32(36 + n * 2);
-	fseek(g_f, 40, SEEK_SET); put32(n * 2);
+	fseek(g_f, 4, SEEK_SET); put32(36 + n * 2u * ch);
+	fseek(g_f, 40, SEEK_SET); put32(n * 2u * ch);
 	fclose(g_f);
-	printf("wrote %s: %.2f s at %u Hz, %u writes skipped\n", argv[2], n / (double)fs, fs, g_d.skipped);
+	printf("wrote %s: %.2f s at %u Hz %s, %u writes skipped\n", argv[2], n / (double)fs, fs,
+			ch == 2 ? "stereo" : "mono", g_d.skipped);
 	return 0;
 }
