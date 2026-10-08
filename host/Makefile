@@ -27,7 +27,7 @@ FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
 .PHONY: all test wav patches midi mid dro demo clean
-all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/console_demo
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
@@ -98,10 +98,17 @@ SCRIPT_FLAGS := -DAPP_FS=1 -DAPP_DISK=0 -I$(APP) -I$(VFS) -I$(DISK) -I$(FATFS) $
 $(BUILD)/test_script: ../tests/test_script.c $(APP)/script.c $(APP)/app.h $(VFS_SRC) $(SRC_SRC) $(CON_SRC) $(CON_HDR) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o | $(BUILD)
 	$(CC) $(CFLAGS) $(SCRIPT_FLAGS) -o $@ ../tests/test_script.c $(APP)/script.c $(VFS_SRC) $(SRC_SRC) $(CON_SRC) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o
 
+# app/jobs.c + app/clock.c (jobs against fake ticks and a fake clock, their
+# scripts run by the real runner) over vfs + console
+JOBS_FLAGS := -DAPP_FS=1 -DAPP_DISK=0 -DAPP_RTC=1 -DAPP_JOBS=1 -I$(APP) -I../fw/include -I$(VFS) -I$(DISK) -I$(FATFS) $(CON_INC)
+
+$(BUILD)/test_jobs: ../tests/test_jobs.c $(APP)/jobs.c $(APP)/clock.c $(APP)/script.c $(APP)/app.h ../fw/include/board.h $(VFS_SRC) $(SRC_SRC) $(CON_SRC) $(CON_HDR) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o | $(BUILD)
+	$(CC) $(CFLAGS) $(JOBS_FLAGS) -o $@ ../tests/test_jobs.c $(APP)/jobs.c $(APP)/clock.c $(APP)/script.c $(VFS_SRC) $(SRC_SRC) $(CON_SRC) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o
+
 $(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
 
-test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script
+test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
 	./$(BUILD)/test_filestore
@@ -111,6 +118,7 @@ test: $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test
 	./$(BUILD)/test_vfs
 	./$(BUILD)/test_media
 	./$(BUILD)/test_script
+	./$(BUILD)/test_jobs
 	./$(BUILD)/test_console
 	./$(BUILD)/test_console_min
 	./$(BUILD)/test_console_nopath
