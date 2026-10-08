@@ -53,6 +53,20 @@ void fm_evplay_init(fm_evplay_t *p);
 void fm_evplay_render(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
 		int16_t *out, unsigned n);
 
+/* Seek forward without sound: apply events (as fm_evplay_render would) and
+ * count their waits, rendering nothing, until frame 'to' (p->frames) or the
+ * end. At most max events per call, so a caller with a deadline can spread
+ * a long skip over several calls. true: landed (or ended); false: call again
+ * (the budget ran out, or the source had no event ready).
+ *
+ * As nothing renders, envelopes do not move: a note keyed and released
+ * within the skip never sounds, and one still keyed where it lands starts
+ * its attack when rendering resumes -- as if struck there. On landing,
+ * release tails are cut (fm_opl_cut_released): a note released in the skip
+ * (one with an instant attack is at full level by then) leaves no tail. */
+bool fm_evplay_skip(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
+		uint32_t to, unsigned max);
+
 #ifdef __cplusplus
 }
 #endif

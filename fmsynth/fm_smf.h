@@ -64,6 +64,7 @@ typedef struct {
 	fm_smf_state_t loop_st;	/* at the loop-start marker */
 	bool have_loop;
 	int loops;		/* loops left: -1 forever, 0 none */
+	int loops_set;		/* as fm_smf_loop set it (fm_smf_rewind) */
 	uint64_t us_frac;	/* remainders: us * tick_den, frames * 256e6 */
 	uint64_t fr_frac;
 	uint32_t length_ms;	/* one pass, from open */
@@ -88,6 +89,10 @@ int fm_smf_open(fm_smf_t *m, const uint8_t *img, uint32_t len, uint32_t fs_q8);
 
 /* loop count after the first pass: -1 forever, 0 (default) play once */
 void fm_smf_loop(fm_smf_t *m, int count);
+
+/* Back to the start of the song, loops as fm_smf_loop set them (to seek
+ * backwards: rewind, then skip forward). The caller resets the synth. */
+void fm_smf_rewind(fm_smf_t *m);
 
 /* The next event (FM_EV_END, repeatedly, at the end). */
 void fm_smf_next(fm_smf_t *m, fm_ev_t *ev);

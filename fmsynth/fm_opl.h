@@ -167,6 +167,10 @@ static inline uint16_t fm_opl_chan_bank(unsigned ch)
 /* cut every envelope to silence now (registers unchanged) */
 void fm_opl_silence(fm_opl_t *o);
 
+/* cut the envelopes of keyed-off operators (release tails) to silence now;
+ * keyed ones carry on */
+void fm_opl_cut_released(fm_opl_t *o);
+
 /* channel still audible (its output operator(s) not finished) */
 bool fm_opl_sounding(const fm_opl_t *o, unsigned ch);
 

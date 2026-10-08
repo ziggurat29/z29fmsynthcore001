@@ -331,6 +331,19 @@ void fm_opl_silence(fm_opl_t *o)
 	o->reg[0xBD] &= (uint8_t)~0x1Fu;
 }
 
+void fm_opl_cut_released(fm_opl_t *o)
+{
+	for (unsigned c = 0; c < FM_OPL_CHANNELS; c++)
+		for (unsigned k = 0; k < 2; k++) {
+			fm_slot_t *s = &o->ch[c].op[k];
+			if (!s->key) {
+				s->env.stage = FM_EG_OFF;
+				s->env.level = FM_EG_MAX << 16;
+				s->env.step = 0;
+			}
+		}
+}
+
 static bool rhythm_on(const fm_opl_t *o)
 {
 	return (o->reg[0xBD] & FM_RHY_ON) != 0;

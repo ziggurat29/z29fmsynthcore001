@@ -36,6 +36,35 @@ static void apply(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, const fm_ev_t *e)
 	}
 }
 
+bool fm_evplay_skip(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
+		uint32_t to, unsigned max)
+{
+	if (s)
+		o = &s->opl;
+	while (!p->ended && p->frames < to) {
+		if (!max--)
+			return false;
+		if (!p->have) {
+			if (!pop(ctx, &p->ev))
+				return false;
+			p->have = true;
+		}
+		if (p->ev.wait) {
+			uint32_t k = to - p->frames;
+			if (p->ev.wait < k)
+				k = p->ev.wait;
+			p->ev.wait -= k;
+			p->frames += k;
+			if (p->ev.wait)
+				break;		/* landed between events */
+		}
+		p->have = false;
+		apply(p, s, o, &p->ev);
+	}
+	fm_opl_cut_released(o);	/* what was released in the skip leaves no tail */
+	return true;
+}
+
 void fm_evplay_render(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
 		int16_t *out, unsigned n)
 {

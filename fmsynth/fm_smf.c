@@ -383,7 +383,13 @@ int fm_smf_open(fm_smf_t *m, const uint8_t *img, uint32_t len, uint32_t fs_q8)
 
 void fm_smf_loop(fm_smf_t *m, int count)
 {
-	m->loops = count;
+	m->loops = m->loops_set = count;
+}
+
+void fm_smf_rewind(fm_smf_t *m)
+{
+	restart(m);
+	m->loops = m->loops_set;
 }
 
 void fm_smf_render(fm_smf_t *m, fm_synth_t *s, int16_t *out, unsigned n)

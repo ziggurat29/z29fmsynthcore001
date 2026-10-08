@@ -797,6 +797,52 @@ static void test_smf_timing(void)
 	CHECK(g_m.play.frames == 10666656u, "long: ended at frame %u", g_m.play.frames);
 }
 
+/* seek on a song: skip forward, a small budget, rewind (loops again) */
+static void test_smf_seek(void)
+{
+	fm_evplay_t ep;
+	unsigned calls = 0;
+
+	/* as test_smf_timing: A4 0..0.5 s, C5 0.625..0.75 s */
+	smf_head(1, 2, 96);
+	trk_begin(); ev_tempo(0, 500000); ev_tempo(96, 250000); trk_end();
+	trk_begin(); ev2(0, 0x90, 69, 100); ev2(96, -1, 69, 0); ev2(48, -1, 72, 100); ev2(48, 0x80, 72, 0); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "seek: open");
+	midi_setup();
+	fm_evplay_init(&ep);
+	CHECK(fm_evplay_skip(&ep, &g_s, NULL, fm_smf_pop, &g_m, FS / 4, 100), "seek: skip to 0.25 s");
+	unsigned a4 = voice_of(0, 69);
+	CHECK(ep.frames == FS / 4 && a4 < FM_VOICES && g_s.v[a4].keyed, "seek: at %u, A4 held", ep.frames);
+	while (!fm_evplay_skip(&ep, &g_s, NULL, fm_smf_pop, &g_m, FS * 11 / 16, 1))
+		calls++;
+	CHECK(calls >= 2, "seek: a budget of 1 took %u extra calls", calls);
+	CHECK(ep.frames == FS * 11 / 16 && !g_s.v[a4].keyed, "seek: at %u, A4 released", ep.frames);
+	unsigned c5 = voice_of(0, 72);
+	CHECK(c5 < FM_VOICES && g_s.v[c5].keyed && ep.notes == 2, "seek: C5 held, %u notes", ep.notes);
+	CHECK(fm_evplay_skip(&ep, &g_s, NULL, fm_smf_pop, &g_m, 10 * FS, 100), "seek: past the end");
+	CHECK(ep.ended && ep.frames == FS * 3 / 4, "seek: ended %d at %u", ep.ended, ep.frames);
+	fm_synth_silence(&g_s);
+
+	/* loop once (5 s in all, test_smf_misc): rewind puts the loop back */
+	smf_head(0, 1, 100);
+	trk_begin(); ev_tempo(0, 1000000); ev2(0, 0x90, 60, 100); ev2(100, 0xB0, 111, 0);
+	ev2(0, 0x90, 64, 100); ev2(200, 0x80, 64, 0); trk_end();
+	CHECK(fm_smf_open(&g_m, g_smf, g_smf_len, FS_Q8) == FM_SMF_OK, "seek: open loop");
+	fm_smf_loop(&g_m, 1);
+	midi_setup();
+	fm_evplay_init(&ep);
+	CHECK(fm_evplay_skip(&ep, &g_s, NULL, fm_smf_pop, &g_m, 100 * FS, 1000) && ep.frames == 5 * FS,
+			"seek: looped song ended at %u", ep.frames);
+	fm_smf_rewind(&g_m);
+	midi_setup();
+	fm_evplay_init(&ep);
+	CHECK(fm_evplay_skip(&ep, &g_s, NULL, fm_smf_pop, &g_m, 4 * FS, 1000) && !ep.ended
+			&& ep.frames == 4 * FS, "seek: after rewind, at %u ended %d", ep.frames, ep.ended);
+	CHECK(fm_evplay_skip(&ep, &g_s, NULL, fm_smf_pop, &g_m, 100 * FS, 1000) && ep.frames == 5 * FS,
+			"seek: rewound song ended at %u (loop not restored?)", ep.frames);
+	fm_synth_silence(&g_s);
+}
+
 static void test_smf_misc(void)
 {
 	/* format 2: tracks one after another, each from its own time 0 */
@@ -1504,6 +1550,28 @@ static void test_dro(void)
 	CHECK(fabs(pitch(buf + FS / 4, FS / 2) - 580.0 * 49716.0 / 65536.0) < 0.3, "DRO pitch");
 	CHECK(d.skipped == 1 && d.elapsed_ms == 1300, "skipped %u, elapsed %u", d.skipped, d.elapsed_ms);
 	CHECK(peak_of(buf + FS + FS / 10, FS / 10) == 0, "sound after key off");
+
+	/* seek: back to the start, skip silently to 0.5 s. The note keyed at 0
+	 * is still keyed there, and starts its attack when rendering resumes */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_dro_rewind(&d);
+	CHECK(fm_evplay_skip(&d.play, NULL, &g_o, fm_dro_pop, &d, FS / 2, 1000), "skip to 0.5 s");
+	CHECK(d.play.frames == FS / 2 && (fm_opl_reg(&g_o, 0xB0) & 0x20), "skip: at %u, keyed %d",
+			d.play.frames, (fm_opl_reg(&g_o, 0xB0) & 0x20) != 0);
+	fm_dro_render(&d, &g_o, buf, FS / 4);
+	CHECK(fabs(pitch(buf + FS / 8, FS / 8) - 580.0 * 49716.0 / 65536.0) < 0.5, "pitch after skip");
+	CHECK(d.play.frames == FS * 3 / 4, "render after skip: at %u", d.play.frames);
+	/* skipped over the key on and the key off: the note never sounds */
+	fm_opl_init(&g_o, FS_Q8);
+	fm_dro_rewind(&d);
+	CHECK(fm_evplay_skip(&d.play, NULL, &g_o, fm_dro_pop, &d, FS * 11 / 10, 1000), "skip to 1.1 s");
+	fm_dro_render(&d, &g_o, buf, FS / 10);
+	CHECK(peak_of(buf, FS / 10) == 0, "a note skipped over sounds");
+	/* past the end: ends there, frames stop at the length */
+	fm_dro_rewind(&d);
+	CHECK(fm_evplay_skip(&d.play, NULL, &g_o, fm_dro_pop, &d, 10 * FS, 1000), "skip past the end");
+	CHECK(d.play.ended && d.play.frames == 13 * FS / 10, "past the end: ended %d at %u",
+			d.play.ended, d.play.frames);
 }
 
 #if FM_OPL3
@@ -2075,6 +2143,7 @@ int main(void)
 	printf("test_midi_parser\n"); test_midi_parser();
 	printf("test_smf_timing\n");  test_smf_timing();
 	printf("test_smf_misc\n");    test_smf_misc();
+	printf("test_smf_seek\n");    test_smf_seek();
 	printf("test_smf_stream\n");  test_smf_stream();
 	printf("test_bank\n");        test_bank();
 	printf("test_bank_v2\n");     test_bank_v2();
