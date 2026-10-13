@@ -1574,6 +1574,49 @@ static void test_dro(void)
 			d.play.ended, d.play.frames);
 }
 
+/* ---- frame width: fm_opl_out_ch() is the only authority (both builds) ---- */
+
+/* fm_opl_render() writes fm_opl_out_ch() samples per frame -- no more. An
+ * OPL2-only build (FM_OPL3=0) has no panning, so fm_opl_stereo() is a no-op
+ * there and the width stays 1 even after stereo was asked for. A caller that
+ * instead trusts its own "I asked for -s" flag reads past what was rendered:
+ * host/dro_render.c and host/mid_render.c did exactly that and wrote the
+ * uninitialised tail of their block buffer into the WAV as audio. The
+ * equivalent check in test_opl3_stereo() is behind #if FM_OPL3 and so could
+ * never catch it; this one runs in both builds. */
+static void test_out_ch_contract(void)
+{
+	enum { N = FM_BLOCK_MAX, GUARD = 0x5A5A };
+	int16_t buf[2 * N];
+	unsigned och, i, touched = 0;
+
+	fm_opl_init(&g_o, FS_Q8);
+	CHECK(fm_opl_out_ch(&g_o) == 1, "default must be mono, out_ch %u",
+			fm_opl_out_ch(&g_o));
+	fm_opl_stereo(&g_o, true);
+	och = fm_opl_out_ch(&g_o);
+#if FM_OPL3
+	CHECK(och == 2, "OPL3 build must honour stereo, out_ch %u", och);
+#else
+	CHECK(och == 1, "OPL2-only build has no panning, out_ch %u", och);
+#endif
+	opl_sine(&g_o, 0x244, 4, 0x00);
+	for (i = 0; i < 2u * N; i++)
+		buf[i] = (int16_t)GUARD;
+	fm_opl_render(&g_o, buf, N);
+	/* the frames asked for were filled (silence would still overwrite GUARD) */
+	for (i = 0; i < och * N; i++)
+		if (buf[i] != (int16_t)GUARD) touched++;
+	CHECK(touched > 0, "fm_opl_render filled none of the first %u samples", och * N);
+	/* and nothing beyond them was touched */
+	for (i = och * N; i < 2u * N; i++)
+		if (buf[i] != (int16_t)GUARD) break;
+	CHECK(i == 2u * N, "fm_opl_render wrote past out_ch * n: sample %u of %u",
+			i, 2u * N);
+	printf("  out_ch %u: %u of %u samples filled, tail intact\n",
+			och, och * (unsigned)N, 2u * (unsigned)N);
+}
+
 #if FM_OPL3
 /* ---- OPL3: waveforms, 4-op routing, panning, pair pitch ----
  *
@@ -2124,6 +2167,7 @@ int main(void)
 	printf("test_opl_regs\n");    test_opl_regs();
 	printf("test_rhythm\n");      test_rhythm();
 	printf("test_dro\n");         test_dro();
+	printf("test_out_ch_contract\n"); test_out_ch_contract();
 #if FM_OPL3
 	printf("test_opl3_waves\n");      test_opl3_waves();
 	printf("test_opl3_4op\n");        test_opl3_4op();

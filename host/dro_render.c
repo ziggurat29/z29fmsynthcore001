@@ -51,6 +51,14 @@ int main(int argc, char **argv)
 
 	fm_opl_init(&g_o, fs << 8);
 	fm_opl_stereo(&g_o, ch == 2);
+	/* The core decides the frame width, not the flag: fm_opl_stereo() is a
+	 * no-op in an OPL2-only build (FM_OPL3=0 has no panning), so honouring -s
+	 * there would write ch * n samples out of an n-sample mono block, emitting
+	 * the uninitialised tail of buf as audio. */
+	if (ch > fm_opl_out_ch(&g_o)) {
+		fprintf(stderr, "%s: OPL2-only build (FM_OPL3=0) renders mono; -s ignored\n", argv[0]);
+		ch = fm_opl_out_ch(&g_o);
+	}
 	rc = fm_dro_open(&g_d, img, (uint32_t)len, fs << 8);
 	if (rc) {
 		fprintf(stderr, "%s: not a usable DRO v2 (error %d)\n", argv[1], rc);
