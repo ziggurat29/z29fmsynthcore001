@@ -111,7 +111,7 @@ PUI_FLAGS := -DAPP_FS=1 -DAPP_FILES=1 -DAPP_SEEK=1 -DAPP_PLAYER_UI=1 -I$(APP) -I
 $(BUILD)/test_player_ui: ../tests/test_player_ui.c $(APP)/player_ui.c $(APP)/app.h $(APP)/synth.h $(APP)/player.h $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(PUI_FLAGS) -o $@ ../tests/test_player_ui.c $(APP)/player_ui.c $(CON_SRC)
 
-# app/opl_listen.c (the 'opl listen --play' register decoder) on its own: the
+# app/opl_listen.c (the 'opl listen' register decoder) on its own: the
 # file is compiled into the test, with FreeRTOS's tick stubbed (tests/stubs)
 OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -I$(APP) -I../tests/stubs
 
