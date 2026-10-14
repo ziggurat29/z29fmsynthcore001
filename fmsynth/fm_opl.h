@@ -164,7 +164,10 @@ static inline uint16_t fm_opl_chan_bank(unsigned ch)
 #endif
 }
 
-/* cut every envelope to silence now (registers unchanged) */
+/* Cut every envelope to silence now. The patch registers keep their values,
+ * but key-on (0xB0-0xB8 bit 5) and the rhythm keys (0xBD) are cleared, so that
+ * the readable register state (fm_opl_reg) agrees with the silence: leaving a
+ * key bit set would report a note this chip is no longer playing. */
 void fm_opl_silence(fm_opl_t *o);
 
 /* cut the envelopes of keyed-off operators (release tails) to silence now;
@@ -191,6 +194,18 @@ static inline void fm_opl_stereo(fm_opl_t *o, bool on)
 #else
 	(void)o;
 	(void)on;
+#endif
+}
+
+/* Is stereo output on? Always false on an OPL2-only build, which cannot do it,
+ * so asking for it there and reading back says so. */
+static inline bool fm_opl_stereo_on(const fm_opl_t *o)
+{
+#if FM_OPL3
+	return o->stereo != 0;
+#else
+	(void)o;
+	return false;
 #endif
 }
 
