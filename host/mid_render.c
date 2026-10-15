@@ -1,6 +1,6 @@
 /* Host harness: render a Standard MIDI File through the MIDI synth to WAV.
  *
- *   mid_render IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb] [-s]
+ *   mid_render IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb] [-s] [-D]
  *
  * Rate defaults to 32000 (the board's). Loops: extra passes from the loop
  * point (CC111 / CC116) or the start. Drums: channel 10 through OPL rhythm
@@ -9,6 +9,7 @@
  * mode unless -d is given. Writes 16-bit mono, or with -s stereo (CC10 pan,
  * as the board plays it), renders up to 3 s past the end (release tails),
  * prints voice statistics (peak and clipped cover both channels' samples).
+ * The output DC blocker is on, as on the board; -D renders without it (A/B).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,7 @@ int main(int argc, char **argv)
 {
 	static uint8_t img[4u << 20];
 	uint32_t fs = 32000u, n = 0, tail, clipped = 0, ch = 1;
+	bool dc_block = true;
 	unsigned max_active = 0, drums = FM_DRUMS_RHYTHM;
 	const char *bank = NULL;
 	int drums_set = 0;
@@ -38,13 +40,16 @@ int main(int argc, char **argv)
 	FILE *in;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb] [-s]\n",
+		fprintf(stderr, "usage: %s IN.mid OUT.wav [-r rate_hz] [-l loops] [-d rhythm|melodic|none] [-b bank.fmb] [-s] [-D]\n",
 				argv[0]);
 		return 2;
 	}
 	for (int i = 3; i < argc; i += 2) {
 		if (!strcmp(argv[i], "-s")) {
 			ch = 2;
+			i--;
+		} else if (!strcmp(argv[i], "-D")) {
+			dc_block = false;
 			i--;
 		} else if (i + 1 >= argc) {
 			fprintf(stderr, "option %s needs a value\n", argv[i]);
@@ -71,6 +76,7 @@ int main(int argc, char **argv)
 
 	fm_synth_init(&g_s, fs << 8);
 	fm_opl_stereo(&g_s.opl, ch == 2);
+	fm_opl_dc_block(&g_s.opl, dc_block);
 	/* The core decides the frame width, not the flag: fm_opl_stereo() is a
 	 * no-op in an OPL2-only build (FM_OPL3=0 has no panning), so honouring -s
 	 * there would write ch * n samples out of an n-sample mono block, emitting

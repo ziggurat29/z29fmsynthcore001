@@ -169,13 +169,15 @@ dro: $(BUILD)/dro_render
 		./$(BUILD)/dro_render "$$f" "$(DRO_OUT)/$$(basename "$$f" .dro).wav" $(if $(STEREO),-s) >/dev/null || exit 1; n=$$((n + 1)); done; \
 	echo "$$n capture(s) -> $(DRO_OUT)"
 
-# every MIDI file in ../temp/midi/*/ -> build/mid/<name>.wav (32 kHz, the board's rate);
+# every MIDI file in MID_DIR/*.mid and MID_DIR/*/*.mid -> build/mid/<name>.wav
+# (32 kHz, the board's rate); e.g. MID_DIR=../temp/mymidi for another folder
 # BANK=path.fmb plays them with an instrument bank (tools/learn_bank.py)
+MID_DIR ?= ../local/extracts/dune2
 BANK ?=
 STEREO ?=
 mid: $(BUILD)/mid_render
 	@mkdir -p $(BUILD)/mid
-	@for f in ../temp/midi/*.mid ../temp/midi/*/*.mid; do [ -f "$$f" ] || continue; \
+	@for f in "$(MID_DIR)"/*.mid "$(MID_DIR)"/*/*.mid; do [ -f "$$f" ] || continue; \
 		./$(BUILD)/mid_render "$$f" "$(BUILD)/mid/$$(basename "$$f" .mid).wav" $(if $(BANK),-b $(BANK)) $(if $(STEREO),-s) \
 		|| exit 1; done
 

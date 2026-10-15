@@ -225,6 +225,18 @@ void fm_opl_init(fm_opl_t *o, uint32_t fs_q8)
 	o->k_inc = (uint32_t)(((uint64_t)FM_OPL_CLOCK_HZ << 35) / fs_q8);
 	o->clk_q16 = (uint32_t)(((uint64_t)FM_OPL_CLOCK_HZ << 24) / fs_q8);
 	o->noise = 1;
+#if FM_DC_BLOCK
+	/* DC blocker corner fc = fs / (2 pi 2^k): k is the power of two nearest
+	 * (in log terms) to fs / 32, i.e. fc ~5 Hz (32 kHz: k 10, 4.97 Hz; 44.1
+	 * kHz: k 10, 6.9 Hz; 48 kHz: k 11, 3.7 Hz) */
+	{
+		uint32_t r = (fs_q8 >> 8) / 32u;
+		uint32_t t = r + ((r * 53u) >> 7);	/* r * sqrt 2 */
+
+		while ((2u << o->dc_k) <= t && o->dc_k < 16u)
+			o->dc_k++;
+	}
+#endif
 	for (unsigned c = 0; c < FM_OPL_CHANNELS; c++)
 		for (unsigned k = 0; k < 2; k++) {
 			o->ch[c].op[k].env.level = FM_EG_MAX << 16;
@@ -725,6 +737,25 @@ static inline int16_t sat16(int32_t x)
 	return (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
 }
 
+/* One output sample of side s (0 mono/left, 1 right) from the scaled mix,
+ * through the DC blocker when it is on (fm_opl_dc_block): the side's running
+ * mean, Q10, tracks x with time constant 2^dc_k samples and is subtracted
+ * before saturating. Q10 leaves at most 2^(dc_k - 10) LSB (1-2) of DC
+ * standing; x is at most a few 100k, so x * 1024 stays well inside int32. */
+static inline int16_t emit(fm_opl_t *o, unsigned s, int32_t x)
+{
+#if FM_DC_BLOCK
+	if (o->dc_on) {
+		o->dc[s] += (x * 1024 - o->dc[s]) >> o->dc_k;
+		x -= o->dc[s] >> 10;
+	}
+#else
+	(void)o;
+	(void)s;
+#endif
+	return sat16(x);
+}
+
 void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n)
 {
 	uint8_t bd = o->reg[0xBD];
@@ -780,12 +811,12 @@ void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n)
 
 		if (o->stereo)
 			for (unsigned i = 0; i < n; i++) {
-				out[2 * i] = sat16((o->mix[i] + l[i]) << FM_MIX_SHIFT);
-				out[2 * i + 1] = sat16((o->mix[i] + r[i]) << FM_MIX_SHIFT);
+				out[2 * i] = emit(o, 0, (o->mix[i] + l[i]) << FM_MIX_SHIFT);
+				out[2 * i + 1] = emit(o, 1, (o->mix[i] + r[i]) << FM_MIX_SHIFT);
 			}
 		else
 			for (unsigned i = 0; i < n; i++)
-				out[i] = sat16(((2 * o->mix[i] + l[i] + r[i]) << FM_MIX_SHIFT) >> 1);
+				out[i] = emit(o, 0, ((2 * o->mix[i] + l[i] + r[i]) << FM_MIX_SHIFT) >> 1);
 		/* left zero for the next call (only what this block wrote): a
 		 * later, longer block must not read stale samples */
 		memset(o->side[0], 0, n * sizeof(o->side[0][0]));
@@ -794,11 +825,13 @@ void fm_opl_render(fm_opl_t *o, int16_t *out, unsigned n)
 		return;
 	}
 	if (o->stereo) {
-		for (unsigned i = 0; i < n; i++)
-			out[2 * i] = out[2 * i + 1] = sat16(o->mix[i] << FM_MIX_SHIFT);
+		for (unsigned i = 0; i < n; i++) {
+			out[2 * i] = emit(o, 0, o->mix[i] << FM_MIX_SHIFT);
+			out[2 * i + 1] = emit(o, 1, o->mix[i] << FM_MIX_SHIFT);
+		}
 		return;
 	}
 #endif
 	for (unsigned i = 0; i < n; i++)
-		out[i] = sat16(o->mix[i] << FM_MIX_SHIFT);
+		out[i] = emit(o, 0, o->mix[i] << FM_MIX_SHIFT);
 }

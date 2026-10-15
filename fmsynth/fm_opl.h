@@ -52,6 +52,12 @@ extern "C" {
 #define FM_OPL_R_4OP 0x104u	/* bank 1: 4-operator pair mask (bits 0-5) */
 #define FM_OPL_R_NEW 0x105u	/* bank 1: bit 0 = NEW, enables OPL3 */
 
+/* FM_DC_BLOCK=1 builds the output DC blocker (fm_opl_dc_block), still off
+ * until switched on; 0 leaves it out entirely (the BluePill's flash is full). */
+#ifndef FM_DC_BLOCK
+#define FM_DC_BLOCK 1
+#endif
+
 #ifndef FM_BLOCK_MAX
 #define FM_BLOCK_MAX 128	/* largest render() block */
 #endif
@@ -114,6 +120,12 @@ typedef struct {
 	fm_chan_t ch[FM_OPL_CHANNELS];
 	int32_t mix[FM_BLOCK_MAX];	/* channels heard on both sides (all of OPL2) */
 	int32_t modbuf[FM_BLOCK_MAX];	/* modulator output, one channel at a time */
+#if FM_DC_BLOCK
+	/* DC blocker (fm_opl_dc_block): running mean of each output side, Q10 */
+	int32_t dc[2];
+	uint8_t dc_on;		/* blocker in the output path */
+	uint8_t dc_k;		/* its time constant, 2^dc_k samples (~5 Hz corner) */
+#endif
 #if FM_OPL3
 	/* OPL3 panning (0xC0 bits 4/5): channels heard on ONE side only add here,
 	 * [0] left, [1] right, so output costs nothing extra until a song pans */
@@ -217,6 +229,38 @@ static inline unsigned fm_opl_out_ch(const fm_opl_t *o)
 #else
 	(void)o;
 	return 1u;
+#endif
+}
+
+/* DC blocker on or off (default off; fm_opl_init resets it). Waveforms 1-3
+ * (half, absolute and pulse sine) never go negative, so every operator using
+ * one adds a DC level to the mix; music built on them (Cryo's Dune) can sit
+ * 15000+ above zero and clip on one side only. A real card loses that DC in
+ * its output coupling capacitor, but only AFTER the chip's digital sum has
+ * clipped; this takes it out BEFORE the 16-bit saturation, so the headroom
+ * comes back too. One pole high-pass at about 5 Hz (any sample rate): a note
+ * on such a waveform becomes a DC step that decays with a ~30 ms time
+ * constant, as through the capacitor. Switching it on starts from zero. A
+ * build without it (FM_DC_BLOCK=0) ignores this, and reads back off. */
+static inline void fm_opl_dc_block(fm_opl_t *o, bool on)
+{
+#if FM_DC_BLOCK
+	if (on && !o->dc_on)
+		o->dc[0] = o->dc[1] = 0;
+	o->dc_on = on ? 1u : 0u;
+#else
+	(void)o;
+	(void)on;
+#endif
+}
+
+static inline bool fm_opl_dc_block_on(const fm_opl_t *o)
+{
+#if FM_DC_BLOCK
+	return o->dc_on != 0;
+#else
+	(void)o;
+	return false;
 #endif
 }
 

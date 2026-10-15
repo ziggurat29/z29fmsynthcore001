@@ -1,11 +1,12 @@
 /* Host harness: render a DOSBox .DRO capture through the OPL core to WAV.
  *
- *   dro_render IN.dro OUT.wav [rate_hz] [-r rate_hz] [-s]
+ *   dro_render IN.dro OUT.wav [rate_hz] [-r rate_hz] [-s] [-D]
  *
  * rate defaults to 44100 (DOSBox's WAV capture rate, for side-by-side
  * comparison; the board runs at 32000). Writes 16-bit mono, or with -s
  * stereo (OPL3 panning, as the board plays it), and renders 2 s past the
- * end of the capture (release tails).
+ * end of the capture (release tails). The output DC blocker is on, as on the
+ * board; -D renders without it (A/B against the raw chip sum, or DOSBox).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,17 +25,20 @@ int main(int argc, char **argv)
 {
 	static uint8_t img[4u << 20];
 	uint32_t fs = 44100u, n = 0, tail, ch = 1;
+	bool dc_block = true;
 	size_t len;
 	FILE *in;
 	int rc;
 
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s IN.dro OUT.wav [rate_hz] [-r rate_hz] [-s]\n", argv[0]);
+		fprintf(stderr, "usage: %s IN.dro OUT.wav [rate_hz] [-r rate_hz] [-s] [-D]\n", argv[0]);
 		return 2;
 	}
 	for (int i = 3; i < argc; i++) {
 		if (!strcmp(argv[i], "-s"))
 			ch = 2;
+		else if (!strcmp(argv[i], "-D"))
+			dc_block = false;
 		else if (!strcmp(argv[i], "-r") && i + 1 < argc)
 			fs = (uint32_t)atoi(argv[++i]);
 		else if (argv[i][0] >= '0' && argv[i][0] <= '9')
@@ -51,6 +55,7 @@ int main(int argc, char **argv)
 
 	fm_opl_init(&g_o, fs << 8);
 	fm_opl_stereo(&g_o, ch == 2);
+	fm_opl_dc_block(&g_o, dc_block);
 	/* The core decides the frame width, not the flag: fm_opl_stereo() is a
 	 * no-op in an OPL2-only build (FM_OPL3=0 has no panning), so honouring -s
 	 * there would write ch * n samples out of an n-sample mono block, emitting
@@ -85,7 +90,7 @@ int main(int argc, char **argv)
 	fseek(g_f, 4, SEEK_SET); put32(36 + n * 2u * ch);
 	fseek(g_f, 40, SEEK_SET); put32(n * 2u * ch);
 	fclose(g_f);
-	printf("wrote %s: %.2f s at %u Hz %s, %u writes skipped\n", argv[2], n / (double)fs, fs,
-			ch == 2 ? "stereo" : "mono", g_d.skipped);
+	printf("wrote %s: %.2f s at %u Hz %s, DC blocker %s, %u writes skipped\n", argv[2],
+			n / (double)fs, fs, ch == 2 ? "stereo" : "mono", dc_block ? "on" : "off", g_d.skipped);
 	return 0;
 }
