@@ -74,13 +74,15 @@ def enc_framed(reg, val):
 # 13-bit space the framed form already carries, not flags in spare bits, so a
 # command rides in a byte-identical frame -- which is why there is nothing to
 # encode here beyond the numbers, and why only the framed form can reach them.
-# 'p=1', as 'identify' reports it, is exactly these five at these addresses,
-# and they are ours: --proto=native, no one else's protocol.
+# 'p=1', as 'identify' reports it, was exactly the first five at these
+# addresses; 'p=2' adds 'park'. They are ours: --proto=native, no one else's
+# protocol.
 CMD_IDENTIFY = 0x1F00		# trigger: say what this port is and what it can do
 CMD_SILENCE = 0x1F01		# trigger: cut every envelope, keep the registers
 CMD_RESET = 0x1F02		# trigger: every register to zero, as a fresh chip
 CMD_STEREO = 0x1F10		# setting: 0 folds to mono, else stereo
 CMD_VOLUME = 0x1F11		# setting: output level in dB, as a signed byte
+CMD_PARK = 0x1F80		# trigger: give the port back to its console, still armed
 
 
 def reset_writes(pairs):
