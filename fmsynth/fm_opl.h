@@ -232,6 +232,33 @@ static inline unsigned fm_opl_out_ch(const fm_opl_t *o)
 #endif
 }
 
+#if FM_OPL3
+/* Output stage over a rendered stereo block of n frames, in place, after the
+ * chip: FM_OUT_NORMAL leaves it, FM_OUT_SWAP trades left and right (a board
+ * wired the other way round), FM_OUT_MONO folds each frame to (L + R) / 2 --
+ * the chip's own mono law, but applied after its 16-bit saturation -- packed as
+ * n mono samples. Returns whether buf still holds stereo frames. Only an OPL3
+ * build renders stereo, so only it has this. */
+enum { FM_OUT_NORMAL, FM_OUT_SWAP, FM_OUT_MONO };
+
+static inline bool fm_out_stage(int16_t *buf, unsigned n, unsigned mode)
+{
+	if (mode == FM_OUT_SWAP) {
+		for (unsigned i = 0; i < n; i++) {
+			int16_t l = buf[2 * i];
+			buf[2 * i] = buf[2 * i + 1];
+			buf[2 * i + 1] = l;
+		}
+	} else if (mode == FM_OUT_MONO) {
+		/* front to back: frame i lands at i <= 2i, which is already read */
+		for (unsigned i = 0; i < n; i++)
+			buf[i] = (int16_t)((buf[2 * i] + buf[2 * i + 1]) >> 1);
+		return false;
+	}
+	return true;
+}
+#endif
+
 /* DC blocker on or off (default off; fm_opl_init resets it). Waveforms 1-3
  * (half, absolute and pulse sine) never go negative, so every operator using
  * one adds a DC level to the mix; music built on them (Cryo's Dune) can sit

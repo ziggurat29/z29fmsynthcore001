@@ -2154,6 +2154,26 @@ static void test_opl3_stereo(void)
 		CHECK(pl > 1000 && pr == 0, "evplay stereo stride: L %d R %d", pl, pr);
 	}
 }
+
+/* the output stage ('synth stereo'): normal leaves the block alone, swap
+ * trades the sides, mono packs (L + R) / 2 into the front half, in place */
+static void test_out_stage(void)
+{
+	enum { N = 5 };
+	static const int16_t src[2 * N] = { 100, -100, 32767, 32767, -32768, -32768, 3, 0, -3, 0 };
+	static const int16_t mono[N] = { 0, 32767, -32768, 1, -2 };	/* >> 1 floors */
+	int16_t b[2 * N];
+
+	memcpy(b, src, sizeof b);
+	CHECK(fm_out_stage(b, N, FM_OUT_NORMAL) && !memcmp(b, src, sizeof b), "normal must not touch");
+	CHECK(fm_out_stage(b, N, FM_OUT_SWAP), "swap stays stereo");
+	for (unsigned i = 0; i < N; i++)
+		CHECK(b[2 * i] == src[2 * i + 1] && b[2 * i + 1] == src[2 * i], "swap frame %u", i);
+	memcpy(b, src, sizeof b);
+	CHECK(!fm_out_stage(b, N, FM_OUT_MONO), "mono reports mono");
+	for (unsigned i = 0; i < N; i++)
+		CHECK(b[i] == mono[i], "mono frame %u: %d, want %d", i, b[i], mono[i]);
+}
 #endif /* FM_OPL3 */
 
 int main(void)
@@ -2176,6 +2196,7 @@ int main(void)
 	printf("test_opl3_pan\n");        test_opl3_pan();
 	printf("test_opl3_pair_pitch\n"); test_opl3_pair_pitch();
 	printf("test_opl3_stereo\n");     test_opl3_stereo();
+	printf("test_out_stage\n");       test_out_stage();
 #endif
 	printf("test_pitch_q8\n");    test_pitch_q8();
 	printf("test_bend\n");        test_bend();
