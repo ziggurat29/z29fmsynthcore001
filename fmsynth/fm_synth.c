@@ -221,6 +221,16 @@ void fm_synth_bank(fm_synth_t *s, const fm_bank_t *bank)
 	s->bank = bank;
 }
 
+void fm_synth_unbank(fm_synth_t *s)
+{
+	fm_synth_silence(s);
+	s->bank = NULL;
+	for (unsigned i = 0; i < FM_VOICES; i++) {
+		s->v[i].patch = NULL;
+		s->v[i].patch34 = NULL;
+	}
+}
+
 void fm_synth_drum_mode(fm_synth_t *s, unsigned mode)
 {
 	if (mode > FM_DRUMS_NONE)

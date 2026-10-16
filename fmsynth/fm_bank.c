@@ -51,85 +51,144 @@ static void put_patch(fm_patch_t *p, const uint8_t *src, bool opl3)
 	}
 }
 
+/* one whole entry e (elen bytes, kind byte first) into the store */
+static int put_entry(fm_bank_store_t *st, fm_instr_t *pool, unsigned cap, const fm_bank_hdr_t *h,
+		const uint8_t *e, unsigned elen)
+{
+	unsigned need;
+	uint8_t *ix;
+	fm_instr_t *ins;
+
+	if (!(e[0] & FM_BANK_K_PERC) && e[1] < 128u)
+		ix = &st->mel_ix[e[1]];
+	else if ((e[0] & FM_BANK_K_PERC) && e[1] >= FM_PERC_FIRST && e[1] < FM_PERC_FIRST + FM_PERC_COUNT)
+		ix = &st->perc_ix[e[1] - FM_PERC_FIRST];
+	else
+		return FM_BANK_E_ENTRY;
+	need = (e[0] & FM_BANK_K_4OP) ? 2u : 1u;
+	/* a repeat of the same size takes the earlier one's place; of another
+	 * size it moves to fresh entries (the old ones stay unused) */
+	if (!*ix || (pool[*ix - 1u].flags & FM_INSTR_4OP ? 2u : 1u) != need) {
+		if (cap - st->used < need)
+			return FM_BANK_E_FULL;
+		if (!*ix) {
+			if (e[0] & FM_BANK_K_PERC)
+				st->nperc++;
+			else
+				st->nmel++;
+		}
+		*ix = (uint8_t)(st->used + 1u);
+		st->used = (uint16_t)(st->used + need);
+	}
+	ins = &pool[*ix - 1u];
+	put_patch(&ins->p, e + 2, h->chip == FM_BANK_CHIP_OPL3);
+	ins->transpose = (int8_t)e[elen - 3u];
+	ins->fixed = e[elen - 2u] & 0x7Fu;
+	ins->flags = (uint8_t)(e[elen - 1u] & ~FM_INSTR_4OP);
+	if (need == 2u) {
+		ins->flags |= FM_INSTR_4OP;
+		put_patch(&ins[1].p, e + 2 + FM_PATCH_BYTES, true);
+		ins[1].transpose = ins->transpose;
+		ins[1].fixed = ins->fixed;
+		ins[1].flags = 0;
+	}
+	return FM_BANK_OK;
+}
+
+void fm_bank_begin(fm_bank_rx_t *rx, fm_bank_store_t *st, fm_instr_t *pool, unsigned cap)
+{
+	memset(rx, 0, sizeof(*rx));
+	rx->st = st;
+	rx->pool = pool;
+	rx->cap = (uint16_t)(cap > FM_BANK_MAX ? FM_BANK_MAX : cap);
+	rx->need = FM_BANK_HDR;
+	empty(st, pool);
+}
+
+static void fail(fm_bank_rx_t *rx, int rc)
+{
+	rx->rc = (int8_t)rc;
+	empty(rx->st, rx->pool);
+}
+
+/* rx->buf holds rx->need bytes: the header (or its first 8), or one entry */
+static void take(fm_bank_rx_t *rx)
+{
+	if (!rx->hdr) {
+		if (memcmp(rx->buf, "FMBK", 4) || (rx->buf[4] != 1u && rx->buf[4] != 2u)) {
+			fail(rx, FM_BANK_E_MAGIC);
+			return;
+		}
+		if (rx->buf[4] == 2u && rx->have < FM_BANK_HDR2) {
+			rx->need = FM_BANK_HDR2;	/* the rest of a v2 header */
+			return;
+		}
+		(void)fm_bank_header(rx->buf, rx->have, &rx->h);
+		if (rx->h.chip != FM_BANK_CHIP_OPL2 && (rx->h.chip != FM_BANK_CHIP_OPL3 || !FM_OPL3)) {
+			fail(rx, FM_BANK_E_CHIP);
+			return;
+		}
+		rx->hdr = true;
+		rx->left = rx->h.count;
+	} else if (rx->need == 1u) {	/* an entry's kind byte: now its length is known */
+		unsigned elen = fm_bank_entry_len(&rx->h, rx->buf[0]);
+
+		if (!elen) {
+			fail(rx, FM_BANK_E_ENTRY);
+			return;
+		}
+		rx->need = (uint8_t)elen;
+		return;
+	} else {
+		int rc = put_entry(rx->st, rx->pool, rx->cap, &rx->h, rx->buf, rx->need);
+
+		if (rc != FM_BANK_OK) {
+			fail(rx, rc);
+			return;
+		}
+		rx->left--;
+	}
+	rx->have = 0;
+	rx->need = 1u;			/* the next entry's kind byte */
+}
+
+int fm_bank_feed(fm_bank_rx_t *rx, const uint8_t *p, uint32_t n)
+{
+	while (n && rx->rc == FM_BANK_OK && !(rx->hdr && !rx->left)) {
+		uint32_t k = (uint32_t)(rx->need - rx->have);
+
+		if (k > n)
+			k = n;
+		memcpy(rx->buf + rx->have, p, k);
+		rx->have = (uint8_t)(rx->have + k);
+		p += k;
+		n -= k;
+		if (rx->have == rx->need)
+			take(rx);
+	}
+	return rx->rc;
+}
+
+int fm_bank_end(fm_bank_rx_t *rx)
+{
+	if (rx->rc == FM_BANK_OK && !rx->hdr)
+		fail(rx, FM_BANK_E_MAGIC);	/* not even a whole header */
+	else if (rx->rc == FM_BANK_OK && rx->left)
+		fail(rx, FM_BANK_E_SHORT);
+	if (rx->rc == FM_BANK_OK) {
+		rx->st->flags = rx->h.flags;
+		rx->st->chip = rx->h.chip;
+	}
+	return rx->rc;
+}
+
 int fm_bank_load(fm_bank_store_t *st, fm_instr_t *pool, unsigned cap, const uint8_t *img, uint32_t len)
 {
-	fm_bank_hdr_t h;
-	uint32_t at;
-	int rc;
+	fm_bank_rx_t rx;
 
-	empty(st, pool);
-	if (cap > FM_BANK_MAX)
-		cap = FM_BANK_MAX;
-	if ((rc = fm_bank_header(img, len, &h)) != FM_BANK_OK)
-		return rc;
-	if (h.chip != FM_BANK_CHIP_OPL2 && (h.chip != FM_BANK_CHIP_OPL3 || !FM_OPL3))
-		return FM_BANK_E_CHIP;
-	at = h.len;
-	for (unsigned i = 0; i < h.count; i++) {
-		const uint8_t *e = img + at;
-		unsigned elen, need;
-		uint8_t *ix;
-		fm_instr_t *ins;
-
-		if (at >= len) {
-			rc = FM_BANK_E_SHORT;
-			break;
-		}
-		if (!(elen = fm_bank_entry_len(&h, e[0]))) {
-			rc = FM_BANK_E_ENTRY;
-			break;
-		}
-		if (len - at < elen) {
-			rc = FM_BANK_E_SHORT;
-			break;
-		}
-		at += elen;
-		if (!(e[0] & FM_BANK_K_PERC) && e[1] < 128u) {
-			ix = &st->mel_ix[e[1]];
-		} else if ((e[0] & FM_BANK_K_PERC) && e[1] >= FM_PERC_FIRST &&
-				e[1] < FM_PERC_FIRST + FM_PERC_COUNT) {
-			ix = &st->perc_ix[e[1] - FM_PERC_FIRST];
-		} else {
-			rc = FM_BANK_E_ENTRY;
-			break;
-		}
-		need = (e[0] & FM_BANK_K_4OP) ? 2u : 1u;
-		/* a repeat of the same size takes the earlier one's place; of another
-		 * size it moves to fresh entries (the old ones stay unused) */
-		if (!*ix || (pool[*ix - 1u].flags & FM_INSTR_4OP ? 2u : 1u) != need) {
-			if (cap - st->used < need) {
-				rc = FM_BANK_E_FULL;
-				break;
-			}
-			if (!*ix) {
-				if (e[0] & FM_BANK_K_PERC)
-					st->nperc++;
-				else
-					st->nmel++;
-			}
-			*ix = (uint8_t)(st->used + 1u);
-			st->used = (uint16_t)(st->used + need);
-		}
-		ins = &pool[*ix - 1u];
-		put_patch(&ins->p, e + 2, h.chip == FM_BANK_CHIP_OPL3);
-		ins->transpose = (int8_t)e[elen - 3u];
-		ins->fixed = e[elen - 2u] & 0x7Fu;
-		ins->flags = (uint8_t)(e[elen - 1u] & ~FM_INSTR_4OP);
-		if (need == 2u) {
-			ins->flags |= FM_INSTR_4OP;
-			put_patch(&ins[1].p, e + 2 + FM_PATCH_BYTES, true);
-			ins[1].transpose = ins->transpose;
-			ins[1].fixed = ins->fixed;
-			ins[1].flags = 0;
-		}
-	}
-	if (rc != FM_BANK_OK) {
-		empty(st, pool);
-		return rc;
-	}
-	st->flags = h.flags;
-	st->chip = h.chip;
-	return FM_BANK_OK;
+	fm_bank_begin(&rx, st, pool, cap);
+	(void)fm_bank_feed(&rx, img, len);
+	return fm_bank_end(&rx);
 }
 
 void fm_bank_apply(const fm_bank_store_t *st, fm_synth_t *s)

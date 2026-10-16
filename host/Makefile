@@ -113,9 +113,9 @@ $(BUILD)/test_player_ui: ../tests/test_player_ui.c $(APP)/player_ui.c $(APP)/app
 
 # app/opl_listen.c (the 'opl listen' register decoder) on its own: the
 # file is compiled into the test, with FreeRTOS's tick stubbed (tests/stubs)
-OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -I$(APP) -I../tests/stubs
+OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -I$(APP) -I../fw/core/stream -I../tests/stubs
 
-$(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/opl_listen.h $(APP)/app.h ../tests/stubs/FreeRTOS.h ../tests/stubs/task.h | $(BUILD)
+$(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/opl_listen.h $(APP)/opl_link.c $(APP)/opl_link.h ../fw/core/stream/pkt7.c ../fw/core/stream/pkt7.h $(APP)/app.h ../tests/stubs/FreeRTOS.h ../tests/stubs/task.h | $(BUILD)
 	$(CC) $(CFLAGS) $(OPL_LISTEN_FLAGS) -o $@ ../tests/test_opl_listen.c
 
 # the '+++' detector in front of the listener (core/stream, portable: no stubs)

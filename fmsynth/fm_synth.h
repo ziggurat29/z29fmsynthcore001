@@ -137,6 +137,11 @@ void fm_synth_init(fm_synth_t *s, uint32_t fs_q8);
 
 /* instrument bank (NULL = built-in patches by GM family); applies from the next note */
 void fm_synth_bank(fm_synth_t *s, const fm_bank_t *bank);
+/* Let go of the bank entirely, so its memory may be rewritten: every voice cut
+ * now (fm_synth_silence), the bank detached, and every patch a voice still
+ * pointed into it forgotten -- a sounding voice keeps reading its patch (a
+ * CC7 rewrites its levels from it), so detaching alone would not do. */
+void fm_synth_unbank(fm_synth_t *s);
 void fm_synth_drum_mode(fm_synth_t *s, unsigned mode);
 
 /* channel patch, overriding the program; NULL = back to the program */

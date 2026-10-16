@@ -103,6 +103,38 @@ typedef struct {
  * FM_BANK_E_* (the store is then empty). */
 int fm_bank_load(fm_bank_store_t *st, fm_instr_t *pool, unsigned cap, const uint8_t *img, uint32_t len);
 
+/* The same load with the image arriving in pieces of any size (from a port,
+ * say), holding no more than one entry at a time -- so nothing needs room for
+ * the whole image. fm_bank_load is this, fed the image in one piece, so the
+ * two can never disagree.
+ *
+ * Entries go into the store as each one completes, so between begin and a
+ * successful end the store is half-built: keep it out of a synth's hands
+ * (fm_synth_bank(s, NULL) first -- which also means no voice is left holding a
+ * patch in the pool being rewritten). Bytes after the header's entry count
+ * are ignored, so a sender may pad. */
+typedef struct {
+	fm_bank_store_t *st;
+	fm_instr_t *pool;
+	uint16_t cap;
+	uint16_t left;		/* entries still to come (header read) */
+	fm_bank_hdr_t h;
+	uint8_t buf[FM_BANK_ENTRY4];	/* the header, or the entry, so far */
+	uint8_t have, need;	/* bytes in buf; bytes the piece in hand takes */
+	int8_t rc;		/* the first error, which sticks; FM_BANK_OK */
+	bool hdr;		/* header read */
+} fm_bank_rx_t;
+
+/* Start a load into st / pool[0..cap) (the store is emptied now). */
+void fm_bank_begin(fm_bank_rx_t *rx, fm_bank_store_t *st, fm_instr_t *pool, unsigned cap);
+/* Take n more bytes: FM_BANK_OK so far, or the error that ended it (the store
+ * is then empty and later bytes are ignored). */
+int fm_bank_feed(fm_bank_rx_t *rx, const uint8_t *p, uint32_t n);
+/* No more bytes: FM_BANK_OK and the bank is ready, or FM_BANK_E_* as
+ * fm_bank_load returns them (an image cut short: E_MAGIC in the header,
+ * E_SHORT after it), the store then empty. */
+int fm_bank_end(fm_bank_rx_t *rx);
+
 /* Use a loaded bank: fm_synth_bank, and the drum mode its flags ask for. */
 void fm_bank_apply(const fm_bank_store_t *st, fm_synth_t *s);
 

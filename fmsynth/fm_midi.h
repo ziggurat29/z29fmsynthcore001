@@ -27,6 +27,13 @@ typedef struct {
 void fm_midi_in_init(fm_midi_in_t *p);
 void fm_midi_in_byte(fm_midi_in_t *p, fm_synth_t *s, uint8_t b);
 
+/* One USB-MIDI 1.0 event packet (cable / code index byte, then 3 MIDI bytes):
+ * the bytes its code index says it carries, through the parser above, so
+ * SysEx split across packets is followed as on a serial line. true: it was a
+ * channel message (code index 0x8..0xE) -- what a caller deciding "a player
+ * is taking over" wants to know. */
+bool fm_midi_in_usb(fm_midi_in_t *p, fm_synth_t *s, const uint8_t pkt[4]);
+
 #ifdef __cplusplus
 }
 #endif

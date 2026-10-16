@@ -60,3 +60,15 @@ void fm_midi_in_byte(fm_midi_in_t *p, fm_synth_t *s, uint8_t b)
 	p->n = 0;
 	fm_synth_midi(s, p->status, p->d[0], p->d[1]);
 }
+
+/* USB-MIDI code index number -> MIDI bytes in the packet (0: reserved) */
+static const uint8_t s_cin_len[16] = { 0, 0, 2, 3, 3, 1, 2, 3, 3, 3, 3, 3, 2, 2, 3, 1 };
+
+bool fm_midi_in_usb(fm_midi_in_t *p, fm_synth_t *s, const uint8_t pkt[4])
+{
+	unsigned cin = pkt[0] & 0x0Fu;
+
+	for (unsigned i = 0; i < s_cin_len[cin]; i++)
+		fm_midi_in_byte(p, s, pkt[1 + i]);
+	return cin >= 0x8u && cin <= 0xEu;
+}

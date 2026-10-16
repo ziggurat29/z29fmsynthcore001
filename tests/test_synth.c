@@ -701,6 +701,26 @@ static void test_midi_parser(void)
 	CHECK(voice_of(0, 60) < FM_VOICES && !g_s.v[voice_of(0, 60)].keyed, "note 60 not released");
 	CHECK(g_s.ch[0].vol == 90, "CC7 %u", g_s.ch[0].vol);
 	CHECK(g_s.ch[0].bend == 8192, "half a bend message applied");
+
+	/* USB-MIDI packets: the bytes the code index says, SysEx across packets */
+	static const uint8_t pk[][4] = {
+		{ 0x04, 0xF0, 0x7E, 0x7F },	/* SysEx starts / continues */
+		{ 0x07, 0x09, 0x01, 0xF7 },	/* ... ends with three: GM System On */
+		{ 0x0C, 0xC1, 0x20, 0x55 },	/* program change: one data byte (0x55 not sent) */
+		{ 0x09, 0x91, 50, 90 },		/* note on */
+		{ 0x00, 0x91, 51, 90 },		/* reserved code index: nothing */
+		{ 0x0F, 0xF8, 0x00, 0x00 },	/* single byte: clock */
+	};
+	static const bool chan_msg[] = { false, false, true, true, false, false };
+	g_s.ch[1].vol = 5;
+	fm_midi_in_init(&p);
+	for (unsigned i = 0; i < sizeof pk / sizeof pk[0]; i++)
+		CHECK(fm_midi_in_usb(&p, &g_s, pk[i]) == chan_msg[i], "packet %u: channel message?", i);
+	CHECK(g_s.ch[1].vol == 100, "SysEx across packets: GM reset");
+	CHECK(g_s.ch[1].program == 0x20, "program %u", g_s.ch[1].program);
+	CHECK(voice_of(1, 50) < FM_VOICES && g_s.v[voice_of(1, 50)].keyed && voice_of(1, 51) >= FM_VOICES,
+			"note from a packet; none from the reserved one");
+	fm_synth_silence(&g_s);
 }
 
 /* ---- Standard MIDI File player ---- */
@@ -1352,6 +1372,92 @@ static void test_bank_v2(void)
 
 #if FM_OPL3
 /* the MIDI synth on OPL3: 18 voices, 4-op instruments on channel pairs, pan */
+/* a bank fed in pieces loads exactly as the whole image does: the same
+ * result code, the same store, the same pool -- whatever the piece size */
+static int stream_same(const uint8_t *img, uint32_t len, unsigned cap)
+{
+	static fm_bank_store_t st, st2;
+	static fm_instr_t pool[FM_BANK_MAX], pool2[FM_BANK_MAX];
+	static const unsigned sizes[] = { 1, 2, 3, 5, 7, 16, 27 };
+	int rc;
+
+	memset(pool, 0, sizeof(pool));
+	rc = fm_bank_load(&st, pool, cap, img, len);
+	for (unsigned z = 0; z < sizeof(sizes) / sizeof(sizes[0]); z++) {
+		fm_bank_rx_t rx;
+		int rc2;
+
+		memset(pool2, 0, sizeof(pool2));
+		fm_bank_begin(&rx, &st2, pool2, cap);
+		for (uint32_t at = 0; at < len; at += sizes[z])
+			(void)fm_bank_feed(&rx, img + at, len - at < sizes[z] ? len - at : sizes[z]);
+		rc2 = fm_bank_end(&rx);
+		if (rc2 != rc || memcmp(st.mel_ix, st2.mel_ix, sizeof(st.mel_ix)) ||
+				memcmp(st.perc_ix, st2.perc_ix, sizeof(st.perc_ix)) || st.flags != st2.flags ||
+				st.chip != st2.chip || st.nmel != st2.nmel || st.nperc != st2.nperc ||
+				st.used != st2.used || memcmp(pool, pool2, st.used * sizeof(pool[0])) ||
+				st2.b.pool != pool2 || st2.b.mel_ix != st2.mel_ix || st2.b.perc_ix != st2.perc_ix) {
+			printf("  pieces of %u: rc %d / %d, used %u / %u\n", sizes[z], rc, rc2, st.used, st2.used);
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static void test_bank_stream(void)
+{
+	const fm_patch_t *sine = &g_fm_patches[0].p, *bell = &g_fm_patches[5].p;
+	fm_bank_rx_t rx;
+	static fm_bank_store_t st;
+	static fm_instr_t pool[FM_BANK_MAX];
+
+	bk_begin(FM_BANK_F_MELODIC_DRUMS);
+	bk_add(0, 33, sine, 12, 0);
+	bk_add(1, 38, bell, 0, 50);
+	bk_add(1, 45, sine, 0, 40);
+	bk_add(0, 33, bell, -5, 0);		/* a repeat */
+	CHECK(stream_same(g_bk, g_bk_len, FM_BANK_MAX), "v1");
+	for (uint32_t n = 0; n < g_bk_len; n++)	/* cut anywhere: magic or short */
+		CHECK(stream_same(g_bk, n, FM_BANK_MAX), "v1 cut at %u", (unsigned)n);
+	CHECK(stream_same(g_bk, g_bk_len, 2), "v1 full");
+	uint8_t pad[sizeof(g_bk) + 1];
+	memcpy(pad, g_bk, g_bk_len);
+	pad[g_bk_len] = 0xEE;			/* a byte past the last entry is ignored */
+	CHECK(stream_same(pad, g_bk_len + 1, FM_BANK_MAX), "v1 padded");
+	fm_bank_begin(&rx, &st, pool, FM_BANK_MAX);
+	CHECK(fm_bank_feed(&rx, pad, g_bk_len + 1) == FM_BANK_OK && fm_bank_end(&rx) == FM_BANK_OK &&
+			st.nmel == 1 && st.nperc == 2, "padding loads");
+	bk_add(1, 20, sine, 0, 0);		/* bad drum note */
+	CHECK(stream_same(g_bk, g_bk_len, FM_BANK_MAX), "v1 bad entry");
+	g_bk[4] = 3;				/* unknown version */
+	CHECK(stream_same(g_bk, g_bk_len, FM_BANK_MAX), "bad version");
+
+	/* an error sticks, and the store is already empty when it does */
+	bk_begin(0);
+	bk_add(0, 1, sine, 0, 0);
+	g_bk[FM_BANK_HDR] = 0x40;		/* not a kind */
+	fm_bank_begin(&rx, &st, pool, FM_BANK_MAX);
+	CHECK(fm_bank_feed(&rx, g_bk, FM_BANK_HDR + 1) == FM_BANK_E_ENTRY && st.used == 0 &&
+			fm_bank_feed(&rx, g_bk, 3) == FM_BANK_E_ENTRY && fm_bank_end(&rx) == FM_BANK_E_ENTRY,
+			"sticky error");
+
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(0, 7, sine, NULL, 0, 0);
+	b2_add(FM_BANK_K_4OP, 9, sine, bell, -12, FM_INSTR_4OP);
+	b2_add(FM_BANK_K_PERC | FM_BANK_K_4OP, 40, bell, sine, 0, 0);
+	b2_add(0, 9, bell, NULL, 3, 0);		/* a repeat of another size: fresh entries */
+	CHECK(stream_same(g_b2, g_b2_len, FM_BANK_MAX), "v2");
+	for (uint32_t n = 0; n < g_b2_len; n++)
+		CHECK(stream_same(g_b2, n, FM_BANK_MAX), "v2 cut at %u", (unsigned)n);
+	CHECK(stream_same(g_b2, g_b2_len, 4), "v2 full");
+	b2_begin(7);				/* unknown chip */
+	b2_add(0, 7, sine, NULL, 0, 0);
+	CHECK(stream_same(g_b2, g_b2_len, FM_BANK_MAX), "v2 bad chip");
+	b2_begin(FM_BANK_CHIP_OPL2);		/* v2, OPL2: a 4-op kind is not one */
+	b2_add(FM_BANK_K_4OP, 9, sine, bell, 0, 0);
+	CHECK(stream_same(g_b2, g_b2_len, FM_BANK_MAX), "v2 OPL2 4-op");
+}
+
 static void test_opl3_synth(void)
 {
 	static fm_bank_store_t st;
@@ -2212,6 +2318,7 @@ int main(void)
 	printf("test_smf_stream\n");  test_smf_stream();
 	printf("test_bank\n");        test_bank();
 	printf("test_bank_v2\n");     test_bank_v2();
+	printf("test_bank_stream\n"); test_bank_stream();
 #if FM_OPL3
 	printf("test_opl3_synth\n");  test_opl3_synth();
 #endif

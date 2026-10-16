@@ -17,12 +17,14 @@ stream that can be rendered offline by 'make -C host dro' for comparison, and
 it needs no game to cooperate. An OPL3 capture is the only easy way to exercise
 the second register bank.
 
---identify, --reset, --silence, --stereo and --volume send the firmware's own
-command frames (the command page, fw/app/opl_listen.h), one frame each, before
-the capture. That page is part of the port's protocol rather than of any chip,
-so nothing but this tool and the firmware speaks it -- and --identify is the
-one thing an armed port ever answers, which makes it the way to ask "is there
-anything there, and what can it do?" before sending it a thing.
+--reset, --silence, --stereo and --volume send the firmware's own command
+frames (the command page, fw/app/opl_listen.h), one frame each, before the
+capture. --identify and --status are questions, so they are packets
+(fw/app/opl_link.h, tools/fmlink.py), and their answers are the only thing an
+armed port ever says -- --identify being the way to ask "is there anything
+there, and what can it do?" before sending it a thing. All of it is part of
+the port's protocol rather than of any chip, so nothing but our tools and the
+firmware speaks it.
 
 The page is ours, so only --proto=native has it: under opl2board the addresses
 stop at 0xFF and cannot reach it at all, and under opl3duoboard an armed port
@@ -70,19 +72,12 @@ def enc_framed(reg, val):
     return bytes(((reg >> 6) | 0x80, ((reg & 0x3F) << 1) | (val >> 7), val & 0x7F))
 
 
-# The command page (fw/app/opl_listen.h). Commands are ADDRESSES in the same
-# 13-bit space the framed form already carries, not flags in spare bits, so a
-# command rides in a byte-identical frame -- which is why there is nothing to
-# encode here beyond the numbers, and why only the framed form can reach them.
-# 'p=1', as 'identify' reports it, was exactly the first five at these
-# addresses; 'p=2' adds 'park'. They are ours: --proto=native, no one else's
-# protocol.
-CMD_IDENTIFY = 0x1F00		# trigger: say what this port is and what it can do
-CMD_SILENCE = 0x1F01		# trigger: cut every envelope, keep the registers
-CMD_RESET = 0x1F02		# trigger: every register to zero, as a fresh chip
-CMD_STEREO = 0x1F10		# setting: 0 folds to mono, else stereo
-CMD_VOLUME = 0x1F11		# setting: output level in dB, as a signed byte
-CMD_PARK = 0x1F80		# trigger: give the port back to its console, still armed
+# The command page and packets (fw/app/opl_listen.h, opl_link.h) live in
+# fmlink.py, the one implementation of our protocol: commands are ADDRESSES in
+# the 13-bit space the framed form already carries (write-only), and the two
+# questions -- identify, status -- are packets, which is what the port answers.
+from fmlink import (CMD_RESET, CMD_SILENCE, CMD_STEREO, CMD_VOLUME, IDENTIFY, STATUS,
+                    Link, LinkError, request)
 
 
 def reset_writes(pairs):
@@ -114,20 +109,6 @@ def console(port, cmd, wait=1.5):
                 out += chunk
                 end = time.time() + 0.35
     return out.decode("utf-8", "replace").replace("\r\n", "\n")
-
-
-def answer(s, wait=0.8):
-    """whatever the armed port says back. It only ever says one thing -- the
-    answer to an 'identify' frame -- so anything at all arriving here is that,
-    and nothing arriving is its own answer: not armed, armed '--silent', or
-    firmware older than the command page."""
-    out, end = bytearray(), time.perf_counter() + wait
-    while time.perf_counter() < end:
-        chunk = s.read(256)
-        if chunk:
-            out += chunk
-            end = time.perf_counter() + 0.2
-    return bytes(out).decode("ascii", "replace").strip()
 
 
 def main():
@@ -169,19 +150,23 @@ def main():
     c.add_argument("--volume", type=int, metavar="DB",
                    help="the board's own output level in dB, 0 loudest (the board clamps "
                         "it to the range 'identify' reports)")
+    c.add_argument("--status", action="store_true",
+                   help="after the capture (at once if there is none), ask how the session "
+                        "went -- writes, lost, ignored, render load, underruns, stack -- and "
+                        "print the answer (a packet; the bare OPL device's only report)")
     a = ap.parse_args()
 
     # The protocol decides which of these can be said at all, so they are
     # checked before anything is opened or streamed: refusing up front beats
     # finding out half an hour into a capture that the chip was never silenced.
-    cmds = [("identify", CMD_IDENTIFY, 0)] if a.identify else []
+    cmds = [("identify", None, 0)] if a.identify else []
     cmds += [("reset", CMD_RESET, 0)] if a.reset else []
     cmds += [("silence", CMD_SILENCE, 0)] if a.silence else []
     cmds += [("stereo", CMD_STEREO, 1 if a.stereo == "on" else 0)] if a.stereo else []
     cmds += [("volume", CMD_VOLUME, a.volume & 0xFF)] if a.volume is not None else []
     if a.volume is not None and not -128 <= a.volume <= 127:
         ap.error("--volume is dB in a signed byte: -128..127 (the board clamps it further)")
-    if not a.dro and not (cmds or a.burst):
+    if not a.dro and not (cmds or a.burst or a.status):
         ap.error("nothing to do: name a .DRO to stream, or a command to send")
 
     _hw, len_ms, evs = (0, 0, []) if not a.dro else read_dro(a.dro)
@@ -197,17 +182,18 @@ def main():
     # address space but not the meaning -- a port armed for it counts the page
     # 'no register here'. Either way the answer is to name our protocol, not to
     # try harder, so this refuses rather than sending frames that go nowhere.
-    if cmds and a.proto != "native":
+    named = [n for n, _r, _v in cmds] + (["status"] if a.status else [])
+    if named and a.proto != "native":
         ap.error("--%s need%s --proto=native: %s. Drop them, or --proto=native"
                  " (--burst is a reset in plain register writes, which any protocol has)."
-                 % (", --".join(n for n, _r, _v in cmds), "s" if len(cmds) == 1 else "",
+                 % (", --".join(named), "s" if len(named) == 1 else "",
                     "the 2-byte form's addresses stop at 0xFF, short of the command page"
                     if pairs else
                     "the command page is ours, and an opl3duoboard port ignores it"))
     bank1 = sum(1 for _t, b, _r, _v in evs if b)
     if a.dro:
         print("%s: %d writes, %d ms, %d of them bank 1" % (a.dro, len(evs), len_ms, bank1))
-    what = [n for n, _r, _v in cmds] + (["the capture's writes"] if a.dro else [])
+    what = [n for n, _r, _v in cmds] + (["the capture's writes"] if a.dro else [])         + (["status"] if a.status else [])
     what = ", ".join(what) if what else "nothing else"
     print("speaking %s (%s)%s: %s" % (a.proto, "2 raw bytes" if pairs else "3 framed bytes",
                                       ", after DOSBox-X's reset burst" if burst else "",
@@ -240,6 +226,29 @@ def main():
         s.write(enc(reg, val))
         sent += 1
 
+    link = None if a.dump else Link(s)
+
+    def ask(name, rtype):
+        """a question -- a packet, since it wants an answer -- and the answer
+        printed under it"""
+        if a.dump:
+            p = request(rtype, 0)
+            s.write(p)
+            print("  %-8s packet  ->  %s" % (name, " ".join("%02x" % b for b in p)))
+            print("           (no port to answer: the packet is in the dump)")
+            return
+        seq = link.send(rtype)
+        s.flush()
+        print("  %-8s packet seq %d" % (name, seq))
+        try:
+            code, text = link.wait(rtype, seq)
+            print("           %s" % (text.decode("ascii", "replace") if code == 0
+                                     else "refused: code %d" % code))
+        except LinkError as e:
+            # Nothing coming back is a diagnosis, not a failure of the packet:
+            # the port answers only while armed and sounding (see opl_listen.h).
+            print("           %s" % e)
+
     def command(name, reg, val):
         """one command frame, named and shown as bytes: a command is a frame
         like any other, which is the whole point of putting them in the
@@ -252,18 +261,10 @@ def main():
     wall0 = time.perf_counter()		# before the try: ctrl-c can land in the burst
     try:
         for name, reg, val in cmds:
-            command(name, reg, val)
-            if name != "identify":
-                continue
-            if a.dump:
-                print("           (no port to answer: the frame is in the dump)")
-                continue
-            said = answer(s)
-            # Nothing coming back is a diagnosis, not a failure of the frame:
-            # the port answers only while armed and sounding (see opl_listen.h).
-            print("           %s" % (said if said else
-                                     "no answer: not armed, armed '--silent', or"
-                                     " firmware without the command page"))
+            if name == "identify":
+                ask(name, IDENTIFY)
+            else:
+                command(name, reg, val)
         if burst:
             for reg, val in reset_writes(pairs):
                 put(reg, val)
@@ -286,6 +287,10 @@ def main():
             put((bank << 8) | reg, val)
         s.flush()
         took = time.perf_counter() - wall0
+        if a.status:
+            if not a.dump:
+                time.sleep(0.1)		# the last writes rendered before asking
+            ask("status", STATUS)
     except KeyboardInterrupt:
         took = time.perf_counter() - wall0
         print("\ninterrupted")
@@ -294,7 +299,7 @@ def main():
 
     print("sent %d writes (%d bytes)%s in %.1f s%s"
           % (sent, sent * (2 if pairs else 3),
-             " and %d command frame(s)" % len(cmds) if cmds else "", took,
+             " and %d command(s)" % len(named) if named else "", took,
              ", %d dropped (bank 1, which the 2-byte form cannot carry)" % dropped
              if dropped else ""))
     if a.arm and not a.dump:
