@@ -28,8 +28,8 @@ extern "C" {
 #endif
 
 /* OPL3 (YMF262) support is build-gated: it doubles the channels and the
- * register file, which the F103 has no flash for. FM_OPL3=0 is bit-for-bit the
- * old OPL2 core. */
+ * register file, which a board short of flash may not have room for.
+ * FM_OPL3=0 is bit-for-bit the old OPL2 core. */
 #ifndef FM_OPL3
 #define FM_OPL3 0
 #endif
@@ -53,7 +53,7 @@ extern "C" {
 #define FM_OPL_R_NEW 0x105u	/* bank 1: bit 0 = NEW, enables OPL3 */
 
 /* FM_DC_BLOCK=1 builds the output DC blocker (fm_opl_dc_block), still off
- * until switched on; 0 leaves it out entirely (the BluePill's flash is full). */
+ * until switched on; 0 leaves it out entirely (for a board whose flash is full). */
 #ifndef FM_DC_BLOCK
 #define FM_DC_BLOCK 1
 #endif
