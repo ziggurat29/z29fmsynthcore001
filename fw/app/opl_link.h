@@ -32,14 +32,25 @@
  * nothing buffers a packet: the sequence catches a packet lost, the length a
  * transfer cut short, the CRC anything else.
  *
- * Runs on the task that feeds the decoder (the port task) and on it alone;
- * a sink that must hand off to another task does so itself. */
+ * A link is one port's conversation: the packet in hand, the transfer it has
+ * open, its counts. The OPL port has one (opl_listen_link), USB-MIDI SysEx
+ * another (opl_sysex.h), the same packets wrapped differently. Each link runs
+ * on the task that feeds it and on that alone; a sink that must hand off to
+ * another task does so itself.
+ *
+ * The sinks are the device's, not a port's, so a transfer holds them for its
+ * link: one transfer at a time, device-wide, and the most recent BEGIN wins.
+ * A BEGIN on one port while a transfer is open on another aborts that one
+ * (through its sink), and its next DATA or its END finds it so: E_BUSY. So an
+ * abandoned transfer on one port can never lock the other out. Links on two
+ * tasks take the sinks under opl_link_set_lock's lock. */
 #ifndef OPL_LINK_H
 #define OPL_LINK_H
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "pkt7.h"
 
 #define OPL_LINK_MAX_SYMS	1023u	/* N is 10 bits */
 #define OPL_LINK_REPLY_MAX	200u	/* reply body bytes: 2 + 229 wire bytes fit a 256 B CDC FIFO */
@@ -97,21 +108,57 @@ typedef struct {
 	unsigned nsinks;
 } opl_link_ops_t;
 
-/* Before the port is first fed. ops must outlive the link. */
-void opl_link_init(const opl_link_ops_t *ops);
+/* One port's link (above). Its members are opl_link.c's; it is here so that
+ * an owner can allocate one statically. */
+typedef struct opl_link {
+	const opl_link_ops_t *ops;
+	uint32_t ok, bad;	/* packets decoded whole, and bad ones */
+	/* the packet in hand */
+	bool in;
+	pkt7_rx_t rx;
+	uint16_t nbytes;	/* body bytes so far */
+	uint8_t type, seq;
+	uint8_t args[8];	/* the longest non-DATA payload is BEGIN's 5 */
+	uint8_t nargs;
+	bool args_over;
+	/* the transfer, if one is open (it holds the sinks while open and
+	 * error-free: see opl_link.c's owner) */
+	struct {
+		const opl_link_sink_t *sink;
+		bool open;
+		uint8_t err;		/* first error, sticky; OPL_LINK_OK */
+		int sink_rc;		/* the sink's own error behind E_SINK */
+		uint8_t next;		/* seq the next packet must have */
+		uint32_t len, got;
+		uint16_t crc;
+		uint8_t stage[16];	/* DATA bytes collected before a sink feed */
+		uint8_t nstage;
+	} x;
+	/* a reply being built */
+	char text[OPL_LINK_TEXT_MAX + 1u];
+	uint8_t body[OPL_LINK_REPLY_MAX];
+	uint8_t wire[2u + (OPL_LINK_REPLY_MAX / 7u + 1u) * 8u];
+} opl_link_t;
 
-/* The decoder's side (opl_listen.c), port task only. */
-void opl_link_start(void);		/* a header was read: a body of symbols follows */
-void opl_link_sym(uint8_t sym);		/* the next body symbol */
-void opl_link_done(void);		/* the last of the header's N symbols came */
-void opl_link_cut(void);		/* the packet ended early (a start byte, the frame guard) */
-void opl_link_malformed(void);		/* a header no sender could have written */
-void opl_link_reset(void);		/* arming: drop the packet in hand, abort a transfer */
+/* Before the link is first fed. ops must outlive it. */
+void opl_link_init(opl_link_t *l, const opl_link_ops_t *ops);
+
+/* Where links run on more than one task: the lock around the sinks (a
+ * mutex; NULL, the default, for none). Set before any link is fed. */
+void opl_link_set_lock(void (*lock)(void), void (*unlock)(void));
+
+/* The decoder's side (opl_listen.c, opl_sysex.c), the link's task only. */
+void opl_link_start(opl_link_t *l);	/* a header was read: a body of symbols follows */
+void opl_link_sym(opl_link_t *l, uint8_t sym);	/* the next body symbol */
+void opl_link_done(opl_link_t *l);	/* the last of the body came */
+void opl_link_cut(opl_link_t *l);	/* the packet ended early (a start byte, the frame guard) */
+void opl_link_malformed(opl_link_t *l);	/* a header no sender could have written */
+void opl_link_reset(opl_link_t *l);	/* arming: drop the packet in hand, abort a transfer */
 
 /* packets decoded whole, and bad ones (cut, malformed); zeroed by arming */
-uint32_t opl_link_ok(void);
-uint32_t opl_link_bad(void);
-void opl_link_zero(void);
+uint32_t opl_link_ok(const opl_link_t *l);
+uint32_t opl_link_bad(const opl_link_t *l);
+void opl_link_zero(opl_link_t *l);
 
 /* Encode a whole packet (header + packed body) into out (room for
  * 2 + pkt7_packed_len(n)); returns its length, 0 if the body is too long. */
