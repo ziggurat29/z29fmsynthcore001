@@ -579,10 +579,57 @@ static void render_chan(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo, b
 }
 
 #if FM_OPL3
+/* FM_4OP_OPT (Makefile FM_OPT_4OP, e.g. "O2"): render_4op's own optimization
+ * level. Its four algorithms inline op_pass sixteen times, which -O3 grows to
+ * ~23 KB; a board short of flash builds just this one smaller while the 2-op
+ * path keeps the file's level. noinline: else -O2 folds it back into
+ * render_group at the caller's level, and the attribute is lost. */
+#if defined(FM_4OP_OPT) && defined(__GNUC__)
+#define FM_4OP_ATTR __attribute__((optimize(FM_4OP_OPT), noinline))
+#else
+#define FM_4OP_ATTR
+#endif
+
+/* FM_4OP_SHARED: render_4op calls op_pass through op4_pass, one out-of-line
+ * function holding the six shapes the algorithms use, rather than inlining it
+ * sixteen times. The per-sample loops are the same code; what is added is a
+ * call and a branch per operator per block. */
+#ifndef FM_4OP_SHARED
+#define FM_4OP_SHARED 0
+#endif
+#if FM_4OP_SHARED
+#if defined(__GNUC__)
+__attribute__((noinline, noclone))
+#endif
+static void op4_pass(fm_chan_t *ch, fm_slot_t *s, uint32_t inc, uint32_t att,
+		const int32_t *pm, int32_t *out, unsigned n, bool fb_use, bool add)
+{
+	if (fb_use) {		/* op1 only: no pm */
+		if (add)
+			op_pass(ch, s, inc, att, NULL, out, n, true, true);
+		else
+			op_pass(ch, s, inc, att, NULL, out, n, true, false);
+	} else if (!pm) {
+		if (add)
+			op_pass(ch, s, inc, att, NULL, out, n, false, true);
+		else
+			op_pass(ch, s, inc, att, NULL, out, n, false, false);
+	} else {
+		if (add)
+			op_pass(ch, s, inc, att, pm, out, n, false, true);
+		else
+			op_pass(ch, s, inc, att, pm, out, n, false, false);
+	}
+}
+#define OP4_PASS op4_pass
+#else
+#define OP4_PASS op_pass
+#endif
+
 /* One 4-op voice into o->mix, using o->modbuf to pass each stage on.
  * Feedback applies to op1 only, from the first channel's FB; both channels'
  * operators run at the first channel's pitch (see chan_update). */
-static void render_4op(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
+FM_4OP_ATTR static void render_4op(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 {
 	fm_chan_t *c1 = &o->ch[c], *c2 = &o->ch[c + 3u];
 	fm_slot_t *op[4] = { &c1->op[0], &c1->op[1], &c2->op[0], &c2->op[1] };
@@ -610,28 +657,28 @@ static void render_4op(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 
 	switch (pair_alg(o, c)) {
 	case 0:		/* 1 -> 2 -> 3 -> 4, op4 heard */
-		op_pass(c1, op[0], inc[0], att[0], NULL, o->modbuf, n, true, false);
-		op_pass(c1, op[1], inc[1], att[1], o->modbuf, o->modbuf, n, false, false);
-		op_pass(c2, op[2], inc[2], att[2], o->modbuf, o->modbuf, n, false, false);
-		op_pass(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
+		OP4_PASS(c1, op[0], inc[0], att[0], NULL, o->modbuf, n, true, false);
+		OP4_PASS(c1, op[1], inc[1], att[1], o->modbuf, o->modbuf, n, false, false);
+		OP4_PASS(c2, op[2], inc[2], att[2], o->modbuf, o->modbuf, n, false, false);
+		OP4_PASS(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
 		break;
 	case 1:		/* (1 -> 2) + (3 -> 4) */
-		op_pass(c1, op[0], inc[0], att[0], NULL, o->modbuf, n, true, false);
-		op_pass(c1, op[1], inc[1], att[1], o->modbuf, dst, n, false, true);
-		op_pass(c2, op[2], inc[2], att[2], NULL, o->modbuf, n, false, false);
-		op_pass(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
+		OP4_PASS(c1, op[0], inc[0], att[0], NULL, o->modbuf, n, true, false);
+		OP4_PASS(c1, op[1], inc[1], att[1], o->modbuf, dst, n, false, true);
+		OP4_PASS(c2, op[2], inc[2], att[2], NULL, o->modbuf, n, false, false);
+		OP4_PASS(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
 		break;
 	case 2:		/* 1 + (2 -> 3 -> 4) */
-		op_pass(c1, op[0], inc[0], att[0], NULL, dst, n, true, true);
-		op_pass(c1, op[1], inc[1], att[1], NULL, o->modbuf, n, false, false);
-		op_pass(c2, op[2], inc[2], att[2], o->modbuf, o->modbuf, n, false, false);
-		op_pass(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
+		OP4_PASS(c1, op[0], inc[0], att[0], NULL, dst, n, true, true);
+		OP4_PASS(c1, op[1], inc[1], att[1], NULL, o->modbuf, n, false, false);
+		OP4_PASS(c2, op[2], inc[2], att[2], o->modbuf, o->modbuf, n, false, false);
+		OP4_PASS(c2, op[3], inc[3], att[3], o->modbuf, dst, n, false, true);
 		break;
 	default:	/* 3: 1 + (2 -> 3) + 4 */
-		op_pass(c1, op[0], inc[0], att[0], NULL, dst, n, true, true);
-		op_pass(c1, op[1], inc[1], att[1], NULL, o->modbuf, n, false, false);
-		op_pass(c2, op[2], inc[2], att[2], o->modbuf, dst, n, false, true);
-		op_pass(c2, op[3], inc[3], att[3], NULL, dst, n, false, true);
+		OP4_PASS(c1, op[0], inc[0], att[0], NULL, dst, n, true, true);
+		OP4_PASS(c1, op[1], inc[1], att[1], NULL, o->modbuf, n, false, false);
+		OP4_PASS(c2, op[2], inc[2], att[2], o->modbuf, dst, n, false, true);
+		OP4_PASS(c2, op[3], inc[3], att[3], NULL, dst, n, false, true);
 		break;
 	}
 }

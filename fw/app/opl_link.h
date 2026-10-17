@@ -16,6 +16,8 @@
  *
  * Requests (host to device):
  *	IDENTIFY, STATUS	no payload; answered with one line of text
+ *	DIAG	no payload; one line of text: memory, every stack and buffer
+ *		at its high-water mark (sys/diag.h), for tuning their sizes
  *	BEGIN	u8 kind, u32 LE length	open a transfer of that many bytes
  *	DATA	1+ bytes		the next part of it (no reply)
  *	END	u16 LE CRC-16 (pkt7.h) over every DATA byte, in order
@@ -60,6 +62,7 @@
 enum {	/* request types; a reply is the type | OPL_LINK_REPLY */
 	OPL_LINK_IDENTIFY = 0x01,
 	OPL_LINK_STATUS = 0x02,
+	OPL_LINK_DIAG = 0x03,
 	OPL_LINK_BEGIN = 0x10,
 	OPL_LINK_DATA = 0x11,
 	OPL_LINK_END = 0x12,
@@ -98,15 +101,17 @@ typedef struct {
 	void (*abort)(void);
 } opl_link_sink_t;
 
-/* What the owner of the port provides. identity and status write one line of
- * text (a trailing CR/LF is dropped); say sends the encoded reply, never
- * waiting (usb_cdc_say). Any may be NULL. */
+/* What the owner of the port provides. identity, status and diag write one
+ * line of text (a trailing CR/LF is dropped); say sends the encoded reply,
+ * never waiting (usb_cdc_say). Any may be NULL: a request with no answer
+ * gets an empty line. */
 typedef struct {
 	bool (*say)(const void *buf, size_t n);
 	size_t (*identity)(char *buf, size_t cap);
 	size_t (*status)(char *buf, size_t cap);
 	const opl_link_sink_t *sinks;
 	unsigned nsinks;
+	size_t (*diag)(char *buf, size_t cap);
 } opl_link_ops_t;
 
 /* One port's link (above). Its members are opl_link.c's; it is here so that

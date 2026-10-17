@@ -19,7 +19,7 @@ the second register bank.
 
 --reset, --silence, --stereo and --volume send the firmware's own command
 frames (the command page, fw/app/opl_listen.h), one frame each, before the
-capture. --identify and --status are questions, so they are packets
+capture. --identify, --status and --diag are questions, so they are packets
 (fw/app/opl_link.h, tools/fmlink.py), and their answers are the only thing an
 armed port ever says -- --identify being the way to ask "is there anything
 there, and what can it do?" before sending it a thing. All of it is part of
@@ -76,7 +76,7 @@ def enc_framed(reg, val):
 # fmlink.py, the one implementation of our protocol: commands are ADDRESSES in
 # the 13-bit space the framed form already carries (write-only), and the two
 # questions -- identify, status -- are packets, which is what the port answers.
-from fmlink import (CMD_RESET, CMD_SILENCE, CMD_STEREO, CMD_VOLUME, IDENTIFY, STATUS,
+from fmlink import (CMD_RESET, CMD_SILENCE, CMD_STEREO, CMD_VOLUME, DIAG, IDENTIFY, STATUS,
                     Link, LinkError, request)
 
 
@@ -154,6 +154,9 @@ def main():
                    help="after the capture (at once if there is none), ask how the session "
                         "went -- writes, lost, ignored, render load, underruns, stack -- and "
                         "print the answer (a packet; the bare OPL device's only report)")
+    c.add_argument("--diag", action="store_true",
+                   help="after --status, ask for RAM and every stack and buffer at its "
+                        "high-water mark since boot, for sizing them (a packet)")
     a = ap.parse_args()
 
     # The protocol decides which of these can be said at all, so they are
@@ -166,7 +169,7 @@ def main():
     cmds += [("volume", CMD_VOLUME, a.volume & 0xFF)] if a.volume is not None else []
     if a.volume is not None and not -128 <= a.volume <= 127:
         ap.error("--volume is dB in a signed byte: -128..127 (the board clamps it further)")
-    if not a.dro and not (cmds or a.burst or a.status):
+    if not a.dro and not (cmds or a.burst or a.status or a.diag):
         ap.error("nothing to do: name a .DRO to stream, or a command to send")
 
     _hw, len_ms, evs = (0, 0, []) if not a.dro else read_dro(a.dro)
@@ -182,7 +185,8 @@ def main():
     # address space but not the meaning -- a port armed for it counts the page
     # 'no register here'. Either way the answer is to name our protocol, not to
     # try harder, so this refuses rather than sending frames that go nowhere.
-    named = [n for n, _r, _v in cmds] + (["status"] if a.status else [])
+    named = [n for n, _r, _v in cmds] + (["status"] if a.status else []) \
+        + (["diag"] if a.diag else [])
     if named and a.proto != "native":
         ap.error("--%s need%s --proto=native: %s. Drop them, or --proto=native"
                  " (--burst is a reset in plain register writes, which any protocol has)."
@@ -193,7 +197,8 @@ def main():
     bank1 = sum(1 for _t, b, _r, _v in evs if b)
     if a.dro:
         print("%s: %d writes, %d ms, %d of them bank 1" % (a.dro, len(evs), len_ms, bank1))
-    what = [n for n, _r, _v in cmds] + (["the capture's writes"] if a.dro else [])         + (["status"] if a.status else [])
+    what = [n for n, _r, _v in cmds] + (["the capture's writes"] if a.dro else []) \
+        + (["status"] if a.status else []) + (["diag"] if a.diag else [])
     what = ", ".join(what) if what else "nothing else"
     print("speaking %s (%s)%s: %s" % (a.proto, "2 raw bytes" if pairs else "3 framed bytes",
                                       ", after DOSBox-X's reset burst" if burst else "",
@@ -291,6 +296,8 @@ def main():
             if not a.dump:
                 time.sleep(0.1)		# the last writes rendered before asking
             ask("status", STATUS)
+        if a.diag:
+            ask("diag", DIAG)
     except KeyboardInterrupt:
         took = time.perf_counter() - wall0
         print("\ninterrupted")

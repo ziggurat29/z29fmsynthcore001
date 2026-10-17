@@ -263,9 +263,11 @@ static void dispatch(opl_link_t *l)
 
 	switch (l->type) {
 	case OPL_LINK_IDENTIFY:
-	case OPL_LINK_STATUS: {
+	case OPL_LINK_STATUS:
+	case OPL_LINK_DIAG: {
 		size_t (*fn)(char *, size_t) = !l->ops ? NULL
-				: l->type == OPL_LINK_IDENTIFY ? l->ops->identity : l->ops->status;
+				: l->type == OPL_LINK_IDENTIFY ? l->ops->identity
+				: l->type == OPL_LINK_STATUS ? l->ops->status : l->ops->diag;
 
 		if (l->nargs || l->args_over) {
 			reply_code(l, OPL_LINK_E_ARG);
