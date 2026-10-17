@@ -29,7 +29,7 @@
  *	F0 7E <id> 06 02  7D  46 4D  <kind> <chip>  <p> 00 00 00  F7
  *
  * the request's own <id> echoed; our manufacturer ID (7D); family "FM", as
- * our SysEx; member <kind> 01 the dev build, 02 the device build (fw/device),
+ * our SysEx; member <kind> 01 the full build, 02 the device build (fw/device),
  * <chip> 02 or 03 for an OPL2 or OPL3 build; revision <p>, the protocol's
  * version as 'identify' gives it (OPL_LINK_PROTO), then zeros. Built facts,
  * not the session's: '--opl2-only' does not change <chip>; 'identify' over
@@ -52,7 +52,7 @@
 #define OPL_SYSEX_ID2 0x4Du	/* 'M' */
 
 /* the Identity Reply's member code, low byte (high byte: the chip) */
-#define OPL_SYSEX_MEMBER_DEV	0x01u
+#define OPL_SYSEX_MEMBER_FULL	0x01u
 #define OPL_SYSEX_MEMBER_DEVICE	0x02u
 
 /* ops: what the link answers and takes; its say is ignored -- replies go
