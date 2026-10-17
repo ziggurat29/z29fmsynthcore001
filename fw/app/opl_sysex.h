@@ -20,6 +20,23 @@
  * other message, and realtime bytes in the middle of ours, go on to the
  * synth as before. A SysEx cut off by another message is a packet cut short.
  *
+ * MIDI's own Identity Request (Universal Non-Real Time, any device ID),
+ *
+ *	F0 7E <id> 06 01 F7
+ *
+ * is answered too, so that a generic MIDI tool can tell what is there:
+ *
+ *	F0 7E <id> 06 02  7D  46 4D  <kind> <chip>  <p> 00 00 00  F7
+ *
+ * the request's own <id> echoed; our manufacturer ID (7D); family "FM", as
+ * our SysEx; member <kind> 01 the dev build, 02 the device build (fw/device),
+ * <chip> 02 or 03 for an OPL2 or OPL3 build; revision <p>, the protocol's
+ * version as 'identify' gives it (OPL_LINK_PROTO), then zeros. Built facts,
+ * not the session's: '--opl2-only' does not change <chip>; 'identify' over
+ * our SysEx tells the rest. The request still goes on to the synth, as every
+ * F0 7E does (it takes GM System On), so it is only watched here, not taken;
+ * the reply waits, or is dropped, as a packet reply does.
+ *
  * Runs on the USB task alone: opl_sysex_usb from the MIDI receive callback,
  * opl_sysex_pump from its loop. */
 #ifndef OPL_SYSEX_H
@@ -34,12 +51,17 @@
 #define OPL_SYSEX_ID1 0x46u	/* 'F' */
 #define OPL_SYSEX_ID2 0x4Du	/* 'M' */
 
+/* the Identity Reply's member code, low byte (high byte: the chip) */
+#define OPL_SYSEX_MEMBER_DEV	0x01u
+#define OPL_SYSEX_MEMBER_DEVICE	0x02u
+
 /* ops: what the link answers and takes; its say is ignored -- replies go
  * through put, one USB-MIDI event packet at a time (false: no room now). */
 void opl_sysex_init(const opl_link_ops_t *ops, bool (*put)(const uint8_t pkt[4]));
 
 /* One USB-MIDI event packet from the PC. true: it was ours (or another
- * F0 7D SysEx's) and is consumed; false: it is the synth's. */
+ * F0 7D SysEx's) and is consumed; false: it is the synth's (an Identity
+ * Request among them, answered all the same). */
 bool opl_sysex_usb(const uint8_t pkt[4]);
 
 /* Send what of a reply now fits; whether one is still waiting. */

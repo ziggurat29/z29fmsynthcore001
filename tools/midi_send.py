@@ -6,7 +6,8 @@
 Plays formats 0, 1 and 2 (format 2 files, like the Dune II ones, play their
 tracks one after another, as the board's own 'play midi' does). Sends a GM
 System On first, and all notes off at the end or on ctrl-c. --port picks the
-first output whose name contains NAME (default "FM Synth").
+first output whose name contains NAME (default: the board's name, USB_NAME in
+fw/identity.mk).
 
 Needs mido and python-rtmidi (in the venv).
 """
@@ -17,6 +18,9 @@ import sys
 import time
 
 import mido
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from identity import USB_NAME  # noqa: E402
 
 
 def find_port(want):
@@ -63,7 +67,7 @@ def play(out, path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('files', nargs='*')
-    ap.add_argument('--port', default='FM Synth', help='output name (substring, default "FM Synth")')
+    ap.add_argument('--port', default=USB_NAME, help=f'output name (substring, default "{USB_NAME}")')
     ap.add_argument('--loop', action='store_true', help='repeat until ctrl-c')
     ap.add_argument('--list', action='store_true', help='list MIDI outputs')
     a = ap.parse_args()

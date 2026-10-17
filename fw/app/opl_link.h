@@ -52,6 +52,7 @@
 #include <stdint.h>
 #include "pkt7.h"
 
+#define OPL_LINK_PROTO		4u	/* 'identify' p=, and the MIDI identity reply's */
 #define OPL_LINK_MAX_SYMS	1023u	/* N is 10 bits */
 #define OPL_LINK_REPLY_MAX	200u	/* reply body bytes: 2 + 229 wire bytes fit a 256 B CDC FIFO */
 #define OPL_LINK_TEXT_MAX	(OPL_LINK_REPLY_MAX - 3u)
