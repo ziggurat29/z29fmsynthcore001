@@ -8,12 +8,32 @@
 extern "C" {
 #endif
 
+/* FM_OPT_REGS=1: the per-sample loop's register-pressure layout (fm_opl.c
+ * op_out): the two tables share one object, so one base address serves both
+ * lookups, and OPL3 waves 4/5 are their own wave mode. Same numbers, same
+ * output; 0 is today's layout. */
+#ifndef FM_OPT_REGS
+#define FM_OPT_REGS 0
+#endif
+
 #define FM_QUARTER_LEN 256u    /* stored quarter-wave; full cycle = 1024 */
 
+#if FM_OPT_REGS
+typedef struct {
+	/* attenuation of |sin| in 1/256-octave units, first quarter wave */
+	uint16_t logsin[FM_QUARTER_LEN];
+	/* 2048 * 2^(-k/256): attenuation fraction -> linear mantissa */
+	uint16_t exp[256];
+} fm_tab_t;
+extern const fm_tab_t g_fm_tab;
+#define g_fm_logsin (g_fm_tab.logsin)
+#define g_fm_exp (g_fm_tab.exp)
+#else
 /* attenuation of |sin| in 1/256-octave units, first quarter wave */
 extern const uint16_t g_fm_logsin[FM_QUARTER_LEN];
 /* 2048 * 2^(-k/256): attenuation fraction -> linear mantissa */
 extern const uint16_t g_fm_exp[256];
+#endif
 
 #ifdef __cplusplus
 }

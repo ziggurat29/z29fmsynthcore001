@@ -80,10 +80,17 @@ static void slot_update(fm_opl_t *o, unsigned c, unsigned k)
 	case 2:  s->zmask = 0;      s->mmask = 0x100u; s->smask = 0;      break;
 	case 3:  s->zmask = 0x100u; s->mmask = 0;      s->smask = 0;      break;
 #if FM_OPL3
+#if FM_OPT_REGS
+	case 4:  s->zmask = 0x200u; s->mmask = 0x100u; s->smask = 0x200u;
+		 s->wmode = FM_W_SIN2; break;
+	case 5:  s->zmask = 0x200u; s->mmask = 0x100u; s->smask = 0;
+		 s->wmode = FM_W_SIN2; break;
+#else
 	case 4:  s->zmask = 0x200u; s->mmask = 0x100u; s->smask = 0x200u;
 		 s->dsh = 1; break;
 	case 5:  s->zmask = 0x200u; s->mmask = 0x100u; s->smask = 0;
 		 s->dsh = 1; break;
+#endif
 	case 6:  s->zmask = 0;      s->mmask = 0;      s->smask = 0x200u;
 		 s->wmode = FM_W_FLAT; break;
 	case 7:  s->zmask = 0;      s->mmask = 0;      s->smask = 0x200u;
@@ -399,7 +406,11 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 
 	if (p & zm)		/* silent part of the cycle (waves 1, 3, 4, 5) */
 		return 0;
-#if FM_OPL3
+#if FM_OPL3 && FM_OPT_REGS
+	(void)dsh;		/* the doubling is a wave mode: the FM_W_SIN loops carry no shift */
+	if (wmode == FM_W_SIN2)
+		p <<= 1;	/* waves 4 and 5 read the phase at double speed */
+#elif FM_OPL3
 	p <<= dsh;		/* waves 4 and 5 read the phase at double speed */
 #else
 	(void)dsh;
@@ -408,7 +419,15 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 	q = p & 0xFFu;
 	if (p & mm)
 		q ^= 0xFFu;
-#if FM_OPL3
+#if FM_OPL3 && FM_OPT_REGS
+	/* Three loop-invariant tests in all (fb, SIN2, this one), as without
+	 * FM_OPT_REGS: GCC 12 -O3 unswitches op_pass on at most three, and
+	 * with a fourth it left wmode tests inside the sine loops (MEASURED).
+	 * So FLAT and SAW share one branch: the ramp times 0 (wave 6) or
+	 * FM_SAW_SLOPE (wave 7), a hoisted constant in their loop copy only. */
+	a = (wmode <= FM_W_SIN2 ? g_fm_logsin[q]
+			: (p & 0x1FFu) * ((unsigned)(wmode - FM_W_FLAT) * FM_SAW_SLOPE)) + att;
+#elif FM_OPL3
 	a = (wmode == FM_W_SIN ? g_fm_logsin[q]
 			: wmode == FM_W_FLAT ? 0u
 			: (p & 0x1FFu) * FM_SAW_SLOPE) + att;

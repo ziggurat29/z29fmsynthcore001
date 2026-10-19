@@ -58,6 +58,12 @@ extern "C" {
 #define FM_DC_BLOCK 1
 #endif
 
+/* FM_OPT_REGS=1: per-sample loop built for fewer live registers (fm_tables.h,
+ * op_out): bit-identical output, off by default until measured. */
+#ifndef FM_OPT_REGS
+#define FM_OPT_REGS 0
+#endif
+
 #ifndef FM_BLOCK_MAX
 #define FM_BLOCK_MAX 128	/* largest render() block */
 #endif
@@ -75,7 +81,13 @@ enum { FM_RHY_HH = 0x01, FM_RHY_TC = 0x02, FM_RHY_TOM = 0x04, FM_RHY_SD = 0x08, 
 /* Where an operator's log-domain magnitude comes from. The OPL2 waveforms are
  * all the sine table read through phase masks; OPL3 adds two that are not. */
 enum {
-	FM_W_SIN,	/* waves 0-5: the sine table at the masked phase */
+	FM_W_SIN,	/* waves 0-5 (0-3 with FM_OPT_REGS): the sine table at the masked phase */
+#if FM_OPT_REGS
+	FM_W_SIN2,	/* waves 4, 5: the sine table at the masked phase doubled
+			 * (FM_OPT_REGS=0 carries this as fm_slot_t.dsh instead, so
+			 * the shift is not in waves 0-3's loops here). op_out relies
+			 * on this order: sine modes first, then FLAT, SAW adjacent. */
+#endif
 	FM_W_FLAT,	/* wave 6: constant full magnitude (a square wave) */
 	FM_W_SAW,	/* wave 7: attenuation ramps with phase (log sawtooth) */
 };
@@ -95,7 +107,7 @@ typedef struct {
 	uint16_t atten;		/* TL + KSL, 0.1875 dB units */
 	uint16_t zmask, mmask, smask;	/* waveform as phase-bit masks: zero, mirror, sign */
 	uint8_t key;		/* bit 0: channel key (0xB0), bit 1: rhythm key (0xBD) */
-	uint8_t dsh;		/* 1 = read the phase doubled (OPL3 waves 4, 5) */
+	uint8_t dsh;		/* 1 = read the phase doubled (OPL3 waves 4, 5; FM_OPT_REGS=0 only) */
 	uint8_t wmode;		/* FM_W_*: these two land in existing padding */
 } fm_slot_t;
 

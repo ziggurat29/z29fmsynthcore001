@@ -8,7 +8,10 @@ CC      ?= gcc
 # the host harness builds the synth core with OPL3 in, like the BlackPill;
 # FM_OPL3=0 checks the OPL2-only build (what the BluePill gets)
 FM_OPL3 ?= 1
-CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -I$(FM)
+# FM_OPT_REGS=1: the synth loop's register-pressure layout (fw/Makefile); the
+# renders must not change. Use another BUILD= per value (no rebuild on a flag).
+FM_OPT_REGS ?= 0
+CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -I$(FM)
 FM_SRC  := $(wildcard $(FM)/*.c)
 STR     := ../fw/core/stream
 CON     := ../fw/core/console
@@ -26,7 +29,7 @@ FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test wav patches midi mid dro demo clean
+.PHONY: all test wav waves patches midi mid dro demo clean
 all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/console_demo
 
 $(BUILD):
@@ -49,6 +52,9 @@ $(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(B
 
 $(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_fmop.c $(FM_SRC) -lm
+
+$(BUILD)/test_opl_waves: ../tests/test_opl_waves.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ ../tests/test_opl_waves.c $(FM_SRC) -lm
 
 $(BUILD)/test_console: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ ../tests/test_console.c $(CON_SRC)
@@ -151,6 +157,13 @@ demo: $(BUILD)/console_demo
 
 wav: $(BUILD)/render_wav
 	./$(BUILD)/render_wav $(BUILD)/tone440.wav 440 1
+
+# every wave 0-7 through every operator role (fb modulator, pm carrier, 2-op,
+# 4-op, rhythm) -> build/waves.raw (int16 stereo), for `cmp` between two
+# builds of the core that must be bit-identical (e.g. BUILD=build/r0 and
+# BUILD=build/r1 FM_OPT_REGS=1)
+waves: $(BUILD)/test_opl_waves
+	./$(BUILD)/test_opl_waves $(BUILD)/waves.raw
 
 # every built-in patch: arpeggio + chord each -> build/patches.wav
 patches: $(BUILD)/render_patches
