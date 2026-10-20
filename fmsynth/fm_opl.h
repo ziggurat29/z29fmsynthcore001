@@ -59,9 +59,22 @@ extern "C" {
 #endif
 
 /* FM_OPT_REGS=1: per-sample loop built for fewer live registers (fm_tables.h,
- * op_out): bit-identical output, off by default until measured. */
+ * op_out): bit-identical output, on by default (measured: about -6% average
+ * cycles on the F103 and no flash cost); 0 keeps the plain layout for A/B. */
 #ifndef FM_OPT_REGS
-#define FM_OPT_REGS 0
+#define FM_OPT_REGS 1
+#endif
+
+/* FM_OPT_LIN=1: the per-sample amplitude path is linear (op_out, op_pass):
+ * a linear sine table times a gain that is computed once per FM_EG_SUB
+ * sub-block from the envelope level and interpolated across it, in place of
+ * the per-sample log-domain add and exp lookup. Not bit-identical (the
+ * rounding differs); 0 keeps the log-domain path. Needs FM_OPT_REGS=1. */
+#ifndef FM_OPT_LIN
+#define FM_OPT_LIN 0
+#endif
+#if FM_OPT_LIN && !FM_OPT_REGS
+#error "FM_OPT_LIN=1 needs FM_OPT_REGS=1"
 #endif
 
 #ifndef FM_BLOCK_MAX

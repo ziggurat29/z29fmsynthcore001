@@ -10,8 +10,11 @@ CC      ?= gcc
 FM_OPL3 ?= 1
 # FM_OPT_REGS=1: the synth loop's register-pressure layout (fw/Makefile); the
 # renders must not change. Use another BUILD= per value (no rebuild on a flag).
-FM_OPT_REGS ?= 0
-CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -I$(FM)
+FM_OPT_REGS ?= 1
+# FM_OPT_LIN=1: linear sine x interpolated gain amplitude path (fw/Makefile);
+# NOT bit-identical (rounding differs). Use another BUILD= per value.
+FM_OPT_LIN ?= 0
+CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN) -I$(FM)
 FM_SRC  := $(wildcard $(FM)/*.c)
 STR     := ../fw/core/stream
 CON     := ../fw/core/console

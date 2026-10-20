@@ -13,12 +13,31 @@ extern "C" {
  * lookups, and OPL3 waves 4/5 are their own wave mode. Same numbers, same
  * output; 0 is today's layout. */
 #ifndef FM_OPT_REGS
-#define FM_OPT_REGS 0
+#define FM_OPT_REGS 1
+#endif
+
+/* FM_OPT_LIN=1: the sine is stored linear (Q14) instead of as an attenuation
+ * (see fm_opl.h); the exp table stays, for the gain and the SAW ramp. */
+#ifndef FM_OPT_LIN
+#define FM_OPT_LIN 0
+#endif
+#if FM_OPT_LIN && !FM_OPT_REGS
+#error "FM_OPT_LIN=1 needs FM_OPT_REGS=1"
 #endif
 
 #define FM_QUARTER_LEN 256u    /* stored quarter-wave; full cycle = 1024 */
 
-#if FM_OPT_REGS
+#if FM_OPT_LIN
+typedef struct {
+	/* |sin| of the first quarter wave, Q14: round(16384 * sin((q+0.5)*pi/512)) */
+	uint16_t sin[FM_QUARTER_LEN];
+	/* 2048 * 2^(-k/256): attenuation fraction -> linear mantissa */
+	uint16_t exp[256];
+} fm_tab_t;
+extern const fm_tab_t g_fm_tab;
+#define g_fm_sin (g_fm_tab.sin)
+#define g_fm_exp (g_fm_tab.exp)
+#elif FM_OPT_REGS
 typedef struct {
 	/* attenuation of |sin| in 1/256-octave units, first quarter wave */
 	uint16_t logsin[FM_QUARTER_LEN];

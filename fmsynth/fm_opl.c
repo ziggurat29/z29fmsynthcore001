@@ -409,7 +409,17 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
 #define OP_SM(smask) ((uint32_t)(smask))
 #endif
 
-/* one operator sample: 10-bit phase, attenuation in 1/256 octave, wave masks */
+#if FM_OPT_LIN
+/* Linear gain, Q17 (0..131072), of an attenuation in 1/256 octave; 0 when
+ * silent. Once per sub-block and end point, not per sample. */
+FM_INLINE uint32_t lin_gain(uint32_t a)
+{
+	return a >= FM_ATTEN_SILENT ? 0u : (uint32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8)) << 6;
+}
+#endif
+
+/* one operator sample: 10-bit phase, wave masks, and the attenuation in 1/256
+ * octave (FM_OPT_LIN=1: the linear gain, lin_gain) */
 FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uint32_t sm,
 		unsigned dsh, unsigned wmode)
 {
@@ -441,6 +451,21 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 	if (p & mm)
 		q ^= 0xFFu;
 #endif
+#if FM_OPT_LIN
+	/* Same three loop-invariant tests as below. S is Q14 magnitude, g Q17
+	 * gain: S * g < 2^31, and >> 20 leaves the 0..2048 of the log path. */
+#if FM_OPL3
+	if (wmode <= FM_W_SIN2)
+		a = g_fm_sin[q];
+	else {
+		a = (p & 0x1FFu) * ((unsigned)(wmode - FM_W_FLAT) * FM_SAW_SLOPE);
+		a = (uint32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8)) << 3;
+	}
+#else
+	a = g_fm_sin[q];
+#endif
+	mag = (int32_t)((a * att) >> 20);
+#else
 #if FM_OPL3 && FM_OPT_REGS
 	/* Three loop-invariant tests in all (fb, SIN2, this one), as without
 	 * FM_OPT_REGS: GCC 12 -O3 unswitches op_pass on at most three, and
@@ -459,6 +484,7 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 	if (a >= FM_ATTEN_SILENT)
 		return 0;
 	mag = (int32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8));
+#endif
 #if FM_OPT_REGS
 	/* sm is OP_SM-packed above bit 15, so op_pass can hand the same word as
 	 * zm and sm: one live value for the two masks (the zero test above is
@@ -495,12 +521,24 @@ FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 	bool fb = fb_use && ch->fb;
 	int32_t f1 = ch->fb1, f2 = ch->fb2;
 
+#if FM_OPT_LIN
+	/* each sub-block's end gain is the next one's start: looked up once */
+	uint32_t g = lin_gain((o->env.level >> 13) + att);
+#endif
 	for (unsigned i = 0; i < n;) {
 		unsigned k = n - i < FM_EG_SUB ? n - i : FM_EG_SUB;
 		/* envelope at control rate, linear in between; Q16 level >> 13 = 1/256 oct */
+#if FM_OPT_LIN
+		/* gain at both ends of the sub-block, stepped linearly between */
+		uint32_t l1 = fm_env_advance(&o->env, k);
+		uint32_t g1 = lin_gain((l1 >> 13) + att);
+		int32_t dg = ((int32_t)g1 - (int32_t)g) / (int32_t)k;
+#else
 		int32_t l = (int32_t)o->env.level;
 		int32_t d = ((int32_t)fm_env_advance(&o->env, k) - l) / (int32_t)k;
-#if FM_OPT_REGS
+#endif
+#if FM_OPT_LIN
+#elif FM_OPT_REGS
 		/* att folded into the ramp: (l + (att << 13)) >> 13 == (l >> 13) + att
 		 * exactly, as l stays between two non-negative levels (<= FM_EG_MAX
 		 * << 16 < 2^25) and att < 2^13, so the sum never carries past bit 31;
@@ -515,7 +553,9 @@ FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 				p += (uint32_t)((f1 + f2) >> sh);
 			else if (pm)
 				p += (uint32_t)(pm[i] * 2);
-#if FM_OPT_REGS
+#if FM_OPT_LIN
+			x = op_out(p & 0x3FFu, g, zm, mm, sm, dsh, wmode);
+#elif FM_OPT_REGS
 			x = op_out(p & 0x3FFu, lu >> 13, zm, mm, sm, dsh, wmode);
 #else
 			x = op_out(p & 0x3FFu, ((uint32_t)l >> 13) + att, zm, mm, sm, dsh, wmode);
@@ -529,12 +569,17 @@ FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 			else
 				out[i] = x;
 			ph += inc;
-#if FM_OPT_REGS
+#if FM_OPT_LIN
+			g = (uint32_t)((int32_t)g + dg);
+#elif FM_OPT_REGS
 			lu += (uint32_t)d;
 #else
 			l += d;
 #endif
 		}
+#if FM_OPT_LIN
+		g = g1;		/* exact end value, no truncation drift */
+#endif
 	}
 	o->phase = ph;
 	if (fb_use) {
@@ -779,12 +824,22 @@ static void render_group(fm_opl_t *o, unsigned c, unsigned n, const lfo_t *lfo)
 /* rhythm mode: hi-hat, snare (channel 7), tom, top cymbal (channel 8).
  * HH and TC phases mix bits of the HH (ch 7 mod) and TC (ch 8 car) phase
  * counters; HH and SD add the noise LFSR. Each is heard at double level. */
+#if FM_OPT_LIN
+#define RHY_A(j) g[j]
+#else
+#define RHY_A(j) (((uint32_t)lv[j] >> 13) + att[j])
+#endif
 static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 {
 	fm_slot_t *sl[4] = { &o->ch[7].op[0], &o->ch[7].op[1], &o->ch[8].op[0], &o->ch[8].op[1] };
 	const fm_chan_t *chs[4] = { &o->ch[7], &o->ch[7], &o->ch[8], &o->ch[8] };
 	uint32_t inc[4], att[4], ph[4], noise = o->noise;
+#if FM_OPT_LIN
+	uint32_t g[4], g1[4];
+	int32_t dg[4];
+#else
 	int32_t lv[4], dl[4];
+#endif
 	unsigned j;
 #if FM_OPL3
 	/* each drum is panned by the channel it lives on: hi-hat and snare follow
@@ -805,11 +860,22 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 		return;
 	}
 
+#if FM_OPT_LIN
+	for (j = 0; j < 4; j++)
+		g[j] = lin_gain((sl[j]->env.level >> 13) + att[j]);
+#endif
 	for (unsigned i = 0; i < n;) {
 		unsigned k = n - i < FM_EG_SUB ? n - i : FM_EG_SUB;
 		for (j = 0; j < 4; j++) {
+#if FM_OPT_LIN
+			uint32_t l1 = fm_env_advance(&sl[j]->env, k);
+
+			g1[j] = lin_gain((l1 >> 13) + att[j]);
+			dg[j] = ((int32_t)g1[j] - (int32_t)g[j]) / (int32_t)k;
+#else
 			lv[j] = (int32_t)sl[j]->env.level;
 			dl[j] = ((int32_t)fm_env_advance(&sl[j]->env, k) - lv[j]) / (int32_t)k;
+#endif
 		}
 		for (unsigned e = i + k; i < e; i++) {
 			uint32_t hh = ph[0] >> 22, tc = ph[3] >> 22, nb = noise & 1u;
@@ -817,17 +883,17 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 			uint32_t b8 = (hh >> 8) & 1u;
 			int32_t x;
 
-			x = op_out((rx << 9) | ((rx ^ nb) ? 0xD0u : 0x34u), ((uint32_t)lv[0] >> 13) + att[0],
+			x = op_out((rx << 9) | ((rx ^ nb) ? 0xD0u : 0x34u), RHY_A(0),
 					sl[0]->zmask, sl[0]->mmask, OP_SM(sl[0]->smask), sl[0]->dsh, sl[0]->wmode);
-			x += op_out((b8 << 9) | ((b8 ^ nb) << 8), ((uint32_t)lv[1] >> 13) + att[1],
+			x += op_out((b8 << 9) | ((b8 ^ nb) << 8), RHY_A(1),
 					sl[1]->zmask, sl[1]->mmask, OP_SM(sl[1]->smask), sl[1]->dsh, sl[1]->wmode);
 #if FM_OPL3
 			d7[i] += 2 * x;		/* channel 7: hi-hat + snare */
 			x = 0;
 #endif
-			x += op_out(ph[2] >> 22, ((uint32_t)lv[2] >> 13) + att[2],
+			x += op_out(ph[2] >> 22, RHY_A(2),
 					sl[2]->zmask, sl[2]->mmask, OP_SM(sl[2]->smask), sl[2]->dsh, sl[2]->wmode);
-			x += op_out((rx << 9) | 0x80u, ((uint32_t)lv[3] >> 13) + att[3],
+			x += op_out((rx << 9) | 0x80u, RHY_A(3),
 					sl[3]->zmask, sl[3]->mmask, OP_SM(sl[3]->smask), sl[3]->dsh, sl[3]->wmode);
 #if FM_OPL3
 			d8[i] += 2 * x;		/* channel 8: tom + top cymbal */
@@ -837,11 +903,19 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 
 			for (j = 0; j < 4; j++) {
 				ph[j] += inc[j];
+#if FM_OPT_LIN
+				g[j] = (uint32_t)((int32_t)g[j] + dg[j]);
+#else
 				lv[j] += dl[j];
+#endif
 			}
 			/* 23-bit LFSR, taps 0 and 14 */
 			noise = (noise >> 1) | ((((noise >> 14) ^ noise) & 1u) << 22);
 		}
+#if FM_OPT_LIN
+		for (j = 0; j < 4; j++)
+			g[j] = g1[j];	/* exact end value */
+#endif
 	}
 	for (j = 0; j < 4; j++)
 		sl[j]->phase = ph[j];

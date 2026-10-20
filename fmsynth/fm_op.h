@@ -35,10 +35,17 @@ static inline int32_t fm_sin_atten(uint32_t phase10, uint32_t atten)
 	uint32_t q = phase10 & 0xFFu;
 	if (phase10 & 0x100u)
 		q = 0xFFu - q;                            /* mirror 2nd/4th quarter */
+#if FM_OPT_LIN
+	/* the table is linear (Q14): the attenuation becomes a Q17 gain here */
+	if (atten >= FM_ATTEN_SILENT)
+		return 0;
+	int32_t mag = (int32_t)((g_fm_sin[q] * ((uint32_t)(g_fm_exp[atten & 0xFFu] >> (atten >> 8)) << 6)) >> 20);
+#else
 	uint32_t a = g_fm_logsin[q] + atten;
 	if (a >= FM_ATTEN_SILENT)
 		return 0;
 	int32_t mag = (int32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8));
+#endif
 	return (phase10 & 0x200u) ? -mag : mag;       /* 2nd half is negative */
 }
 
