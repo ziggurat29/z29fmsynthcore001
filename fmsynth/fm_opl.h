@@ -69,9 +69,11 @@ extern "C" {
  * a linear sine table times a gain that is computed once per FM_EG_SUB
  * sub-block from the envelope level and interpolated across it, in place of
  * the per-sample log-domain add and exp lookup. Not bit-identical (the
- * rounding differs); 0 keeps the log-domain path. Needs FM_OPT_REGS=1. */
+ * rounding differs) but indistinguishable by ear, and about -7% cycles on
+ * the F103 for no flash, so on by default; 0 keeps the log-domain path.
+ * Needs FM_OPT_REGS=1. */
 #ifndef FM_OPT_LIN
-#define FM_OPT_LIN 0
+#define FM_OPT_LIN 1
 #endif
 #if FM_OPT_LIN && !FM_OPT_REGS
 #error "FM_OPT_LIN=1 needs FM_OPT_REGS=1"

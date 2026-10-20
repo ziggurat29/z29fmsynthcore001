@@ -412,7 +412,10 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
 #if FM_OPT_LIN
 /* Linear gain, Q17 (0..131072), of an attenuation in 1/256 octave; 0 when
  * silent. Once per sub-block and end point, not per sample. */
-FM_INLINE uint32_t lin_gain(uint32_t a)
+/* Out of line on purpose: it runs once per sub-block, and inlined it was
+ * copied into every op_pass instance and unswitched loop copy (~1 KB flash on
+ * the F103, MEASURED). */
+static __attribute__((noinline)) uint32_t lin_gain(uint32_t a)
 {
 	return a >= FM_ATTEN_SILENT ? 0u : (uint32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8)) << 6;
 }

@@ -19,7 +19,7 @@ extern "C" {
 /* FM_OPT_LIN=1: the sine is stored linear (Q14) instead of as an attenuation
  * (see fm_opl.h); the exp table stays, for the gain and the SAW ramp. */
 #ifndef FM_OPT_LIN
-#define FM_OPT_LIN 0
+#define FM_OPT_LIN 1
 #endif
 #if FM_OPT_LIN && !FM_OPT_REGS
 #error "FM_OPT_LIN=1 needs FM_OPT_REGS=1"
