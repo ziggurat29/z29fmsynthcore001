@@ -72,7 +72,11 @@ static void slot_update(fm_opl_t *o, unsigned c, unsigned k)
 	 * 0 sine, 1 half (zero 2nd half), 2 abs (no sign), 3 quarter (zero odd
 	 * quarters, no mirror). OPL3 adds 4 and 5, which are 0 and 2 read at
 	 * double speed and silent through the second half, and 6 and 7, whose
-	 * magnitude does not come from the sine table at all. */
+	 * magnitude does not come from the sine table at all.
+	 * mmask is 0x100 for every wave that reads the sine table, except wave 3,
+	 * where 0 is unobservable: its zmask is 0x100, so any phase with that bit
+	 * set returns 0 before the mirror is looked at. FM_OPT_REGS=1 relies on
+	 * that and mirrors on the constant 0x100 (op_out); keep it exact. */
 	s->dsh = 0;
 	s->wmode = FM_W_SIN;
 	switch (wave) {
@@ -397,6 +401,14 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
 #define FM_INLINE static inline
 #endif
 
+/* smask as op_out takes it: FM_OPT_REGS=1 packs it above bit 15 so that it
+ * can share a register with zmask (every caller ORs the two or passes both) */
+#if FM_OPT_REGS
+#define OP_SM(smask) ((uint32_t)(smask) << 16)
+#else
+#define OP_SM(smask) ((uint32_t)(smask))
+#endif
+
 /* one operator sample: 10-bit phase, attenuation in 1/256 octave, wave masks */
 FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uint32_t sm,
 		unsigned dsh, unsigned wmode)
@@ -417,8 +429,18 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 	(void)wmode;		/* an OPL2 build keeps the plain sine path */
 #endif
 	q = p & 0xFFu;
+#if FM_OPT_REGS
+	/* Every wave that reads the sine table mirrors on bit 0x100 (mmask is
+	 * 0x100 for waves 0, 1, 2, 4, 5; wave 3's 0 is unobservable, its zmask
+	 * 0x100 having returned above; FLAT and SAW never use q), so the loop
+	 * tests an immediate and mm is not live. */
+	(void)mm;
+	if (p & 0x100u)
+		q ^= 0xFFu;
+#else
 	if (p & mm)
 		q ^= 0xFFu;
+#endif
 #if FM_OPL3 && FM_OPT_REGS
 	/* Three loop-invariant tests in all (fb, SIN2, this one), as without
 	 * FM_OPT_REGS: GCC 12 -O3 unswitches op_pass on at most three, and
@@ -437,7 +459,14 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 	if (a >= FM_ATTEN_SILENT)
 		return 0;
 	mag = (int32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8));
+#if FM_OPT_REGS
+	/* sm is OP_SM-packed above bit 15, so op_pass can hand the same word as
+	 * zm and sm: one live value for the two masks (the zero test above is
+	 * unchanged: p is 10 bits, the packed sm has no bits there). */
+	return ((p << 16) & sm) ? -mag : mag;
+#else
 	return (p & sm) ? -mag : mag;
+#endif
 }
 
 /* One operator over n samples, one pass (few live values: stays in registers).
@@ -454,7 +483,13 @@ FM_INLINE int32_t op_out(uint32_t p, uint32_t att, uint32_t zm, uint32_t mm, uin
 FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 		const int32_t *pm, int32_t *out, unsigned n, const bool fb_use, const bool add)
 {
+#if FM_OPT_REGS
+	/* sm packed above zm: one register for both (see op_out) */
+	uint32_t ph = o->phase, zm = o->zmask | OP_SM(o->smask), mm = o->mmask;
+	uint32_t sm = zm;
+#else
 	uint32_t ph = o->phase, zm = o->zmask, mm = o->mmask, sm = o->smask;
+#endif
 	unsigned dsh = o->dsh, wmode = o->wmode;
 	unsigned sh = ch->fb ? 8u - ch->fb : 0u;
 	bool fb = fb_use && ch->fb;
@@ -465,6 +500,13 @@ FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 		/* envelope at control rate, linear in between; Q16 level >> 13 = 1/256 oct */
 		int32_t l = (int32_t)o->env.level;
 		int32_t d = ((int32_t)fm_env_advance(&o->env, k) - l) / (int32_t)k;
+#if FM_OPT_REGS
+		/* att folded into the ramp: (l + (att << 13)) >> 13 == (l >> 13) + att
+		 * exactly, as l stays between two non-negative levels (<= FM_EG_MAX
+		 * << 16 < 2^25) and att < 2^13, so the sum never carries past bit 31;
+		 * one shift per sample, and att is not live in the loop. */
+		uint32_t lu = (uint32_t)l + (att << 13);
+#endif
 
 		for (unsigned e = i + k; i < e; i++) {
 			uint32_t p = ph >> 22;
@@ -473,7 +515,11 @@ FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 				p += (uint32_t)((f1 + f2) >> sh);
 			else if (pm)
 				p += (uint32_t)(pm[i] * 2);
+#if FM_OPT_REGS
+			x = op_out(p & 0x3FFu, lu >> 13, zm, mm, sm, dsh, wmode);
+#else
 			x = op_out(p & 0x3FFu, ((uint32_t)l >> 13) + att, zm, mm, sm, dsh, wmode);
+#endif
 			if (fb_use) {
 				f2 = f1;
 				f1 = x;
@@ -483,7 +529,11 @@ FM_INLINE void op_pass(fm_chan_t *ch, fm_slot_t *o, uint32_t inc, uint32_t att,
 			else
 				out[i] = x;
 			ph += inc;
+#if FM_OPT_REGS
+			lu += (uint32_t)d;
+#else
 			l += d;
+#endif
 		}
 	}
 	o->phase = ph;
@@ -768,17 +818,17 @@ static void render_rhythm(fm_opl_t *o, unsigned n, const lfo_t *lfo)
 			int32_t x;
 
 			x = op_out((rx << 9) | ((rx ^ nb) ? 0xD0u : 0x34u), ((uint32_t)lv[0] >> 13) + att[0],
-					sl[0]->zmask, sl[0]->mmask, sl[0]->smask, sl[0]->dsh, sl[0]->wmode);
+					sl[0]->zmask, sl[0]->mmask, OP_SM(sl[0]->smask), sl[0]->dsh, sl[0]->wmode);
 			x += op_out((b8 << 9) | ((b8 ^ nb) << 8), ((uint32_t)lv[1] >> 13) + att[1],
-					sl[1]->zmask, sl[1]->mmask, sl[1]->smask, sl[1]->dsh, sl[1]->wmode);
+					sl[1]->zmask, sl[1]->mmask, OP_SM(sl[1]->smask), sl[1]->dsh, sl[1]->wmode);
 #if FM_OPL3
 			d7[i] += 2 * x;		/* channel 7: hi-hat + snare */
 			x = 0;
 #endif
 			x += op_out(ph[2] >> 22, ((uint32_t)lv[2] >> 13) + att[2],
-					sl[2]->zmask, sl[2]->mmask, sl[2]->smask, sl[2]->dsh, sl[2]->wmode);
+					sl[2]->zmask, sl[2]->mmask, OP_SM(sl[2]->smask), sl[2]->dsh, sl[2]->wmode);
 			x += op_out((rx << 9) | 0x80u, ((uint32_t)lv[3] >> 13) + att[3],
-					sl[3]->zmask, sl[3]->mmask, sl[3]->smask, sl[3]->dsh, sl[3]->wmode);
+					sl[3]->zmask, sl[3]->mmask, OP_SM(sl[3]->smask), sl[3]->dsh, sl[3]->wmode);
 #if FM_OPL3
 			d8[i] += 2 * x;		/* channel 8: tom + top cymbal */
 #else
