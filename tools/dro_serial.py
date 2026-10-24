@@ -1,11 +1,16 @@
 """Stream a .DRO capture at the board's 'opl listen', over a serial port.
 
-    python tools/dro_serial.py PORT SONG.dro [--proto=NAME] [--arm PORT]
-    python tools/dro_serial.py COM17 "Dune - Wormintr-opl3.dro" --arm COM9
-    python tools/dro_serial.py COM17 --identify --arm COM9     (commands only)
+    python tools/dro_serial.py --port PORT SONG.dro [--proto=NAME] [--arm PORT]
+    python tools/dro_serial.py --port COM17 "Dune - Wormintr-opl3.dro" --arm COM9
+    python tools/dro_serial.py --port COM17 --identify --arm COM9  (commands only)
 
-By default this sends the capture's register writes and nothing else, in our own
-protocol (--proto=native): 3 framed bytes, both banks, and the command page
+--port is the board's USB CDC port -- the one DOSBox-X would name as its
+oplport -- and is required unless --dump is writing the bytes to a file
+instead. --arm names a DIFFERENT port, the board's UART console (below).
+
+By default this sends a one-frame chip reset (below) and then the capture's
+register writes, in our own protocol (--proto=native): 3 framed bytes, both
+banks, and the command page
 below. --proto also speaks the two protocols of Maarten Janssen's boards, which
 are what DOSBox-X's serial backends send: opl3duoboard, whose frames are byte
 for byte ours without the page, and opl2board, 2 raw bytes reaching bank 0 only.
@@ -20,7 +25,7 @@ the second register bank.
 --reset, --silence, --stereo and --volume send the firmware's own command
 frames (the command page, fw/app/opl_listen.h), one frame each, before the
 capture. --identify, --status and --diag are questions, so they are packets
-(fw/app/opl_link.h, tools/fmlink.py), and their answers are the only thing an
+(fw/app/opl_link.h, tools/board_proto.py), and their answers are the only thing an
 armed port ever says -- --identify being the way to ask "is there anything
 there, and what can it do?" before sending it a thing. All of it is part of
 the port's protocol rather than of any chip, so nothing but our tools and the
@@ -32,11 +37,22 @@ counts it 'no register here', as a real Duo would. Either way the tool says so
 rather than streaming on regardless. --burst is what is left there: DOSBox-X's
 opening reset, as 255 register writes rather than one frame.
 
+A capture is reset in front of by default, because a .dro cut out of a game
+carries no power-on setup of its own: the game had already set the chip up
+before the capture began, so every register the capture never writes keeps
+whatever the last thing to use the chip left there. The one that bites is 0xBD
+-- with rhythm mode on, channels 6, 7 and 8 render as drums rather than as
+voices -- and most captures never write it, so playing MIDI with a bank that
+has no melodic drums (which turns rhythm mode on, fm_bank.c) quietly spoils
+every capture streamed afterwards until the board is reset. --noreset leaves it
+out, to see what a capture does to a chip it did not put in a known state.
+DOSBox-X's backends do the same thing in 255 register writes (--burst).
+
 Arming and stopping the listener now silence the chip at both ends by
-themselves, so the usual tidy-up needs nothing here. --silence (envelopes only,
-registers kept, to pick over with 'opl r') and --reset (every register to zero)
-are for a stream interrupted while the listener stays armed -- ctrl-c with
---keep-armed, or DOSBox-X killed -- and for starting a run from a known state.
+themselves, and ctrl-c silences it here too (envelopes cut, registers kept), so
+the usual tidy-up needs nothing. --silence and an explicit --reset are for a
+stream the tool did not get to finish -- DOSBox-X killed, or the tool itself
+killed -- and for getting the chip to a known state with no capture to play.
 
 --arm names the board's OTHER console (the UART), and if given, the tool arms
 the listener there before streaming, prints 'opl listen status' after (which is
@@ -55,7 +71,7 @@ import time
 import serial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dro_split import read_dro
+from dro import read_dro  # noqa: E402
 
 
 def enc_pairs(reg, val):
@@ -73,10 +89,10 @@ def enc_framed(reg, val):
 
 
 # The command page and packets (fw/app/opl_listen.h, opl_link.h) live in
-# fmlink.py, the one implementation of our protocol: commands are ADDRESSES in
+# board_proto.py, the one implementation of our protocol: commands are ADDRESSES in
 # the 13-bit space the framed form already carries (write-only), and the two
 # questions -- identify, status -- are packets, which is what the port answers.
-from fmlink import (CMD_RESET, CMD_SILENCE, CMD_STEREO, CMD_VOLUME, DIAG, IDENTIFY, STATUS,
+from board_proto import (CMD_RESET, CMD_SILENCE, CMD_STEREO, CMD_VOLUME, DIAG, IDENTIFY, STATUS,
                     Link, LinkError, request)
 
 
@@ -113,9 +129,9 @@ def console(port, cmd, wait=1.5):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("port", help="the board's USB CDC port (what DOSBox-X's oplport names), "
-                                 "or - with --dump")
     ap.add_argument("dro", nargs="?", help="a .DRO capture to stream (omit to send commands only)")
+    ap.add_argument("--port", help="the board's USB CDC port (what DOSBox-X's oplport names); "
+                                   "not needed with --dump")
     ap.add_argument("--dump", metavar="FILE", help="write the wire bytes to FILE instead of a "
                                                    "port, as fast as possible (for tests)")
     # One axis, one switch. 'native' is ours (and so the only one with the
@@ -143,6 +159,8 @@ def main():
                    help="ask what the port is and can do, and print its answer")
     c.add_argument("--reset", action="store_true",
                    help="every register to zero, as a fresh chip, in ONE frame")
+    c.add_argument("--noreset", action="store_true",
+                   help="do NOT reset in front of a capture (one is sent by default)")
     c.add_argument("--silence", action="store_true",
                    help="cut every envelope now; the registers keep their values")
     c.add_argument("--stereo", choices=("on", "off"),
@@ -162,8 +180,17 @@ def main():
     # The protocol decides which of these can be said at all, so they are
     # checked before anything is opened or streamed: refusing up front beats
     # finding out half an hour into a capture that the chip was never silenced.
+    if a.reset and a.noreset:
+        ap.error("--reset and --noreset ask for opposite things")
+
+    # A capture carries no power-on setup of its own, so it inherits whatever
+    # the last thing to use the chip left in the registers it never writes
+    # (0xBD above). It is reset in front of unless told otherwise -- and only
+    # for our own protocol, since the page is ours: the other two have --burst.
+    auto_reset = bool(a.dro) and a.proto == "native" and not (a.reset or a.noreset)
+
     cmds = [("identify", None, 0)] if a.identify else []
-    cmds += [("reset", CMD_RESET, 0)] if a.reset else []
+    cmds += [("reset", CMD_RESET, 0)] if a.reset or auto_reset else []
     cmds += [("silence", CMD_SILENCE, 0)] if a.silence else []
     cmds += [("stereo", CMD_STEREO, 1 if a.stereo == "on" else 0)] if a.stereo else []
     cmds += [("volume", CMD_VOLUME, a.volume & 0xFF)] if a.volume is not None else []
@@ -171,6 +198,8 @@ def main():
         ap.error("--volume is dB in a signed byte: -128..127 (the board clamps it further)")
     if not a.dro and not (cmds or a.burst or a.status or a.diag):
         ap.error("nothing to do: name a .DRO to stream, or a command to send")
+    if a.port is None and not a.dump:
+        ap.error("which serial port? (--port COM17, or --dump FILE to write the bytes instead)")
 
     _hw, len_ms, evs = (0, 0, []) if not a.dro else read_dro(a.dro)
     # Two of the three protocols are the same bytes, so what the encoder needs
@@ -301,6 +330,27 @@ def main():
     except KeyboardInterrupt:
         took = time.perf_counter() - wall0
         print("\ninterrupted")
+        # A stream cut mid-note leaves the envelopes running: whatever was held
+        # when ctrl-c landed goes on sounding, and without --arm there is no
+        # console at the other end to tidy up. Silencing is one frame on our own
+        # page, so it costs nothing and needs no armed session. The other two
+        # protocols cannot reach the page, so they get plain key-offs, which any
+        # of them can carry (as --burst's reset does). Registers keep their
+        # values either way, so an armed session is still there to pick over.
+        if not a.dump:
+            try:
+                if a.proto == "native":
+                    s.write(enc_framed(CMD_SILENCE, 0))
+                else:
+                    for reg in range(0xB0, 0xB9):
+                        s.write(enc(reg, 0x00))
+                        if not pairs:		# bank 1's nine channels too
+                            s.write(enc(0x100 | reg, 0x00))
+                s.flush()
+                print("silenced (registers kept: 'opl r' still reads them)")
+            except (OSError, KeyboardInterrupt) as e:
+                # Losing the silence is not worth losing the run's report over.
+                print("could not silence: %s" % e)
     finally:
         s.close()
 
@@ -320,4 +370,5 @@ def main():
             print("listener stopped ('opl dump' still holds the capture)")
 
 
-main()
+if __name__ == "__main__":
+    main()
