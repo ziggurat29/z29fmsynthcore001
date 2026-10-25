@@ -138,6 +138,26 @@ int fm_bank_end(fm_bank_rx_t *rx);
 /* Use a loaded bank: fm_synth_bank, and the drum mode its flags ask for. */
 void fm_bank_apply(const fm_bank_store_t *st, fm_synth_t *s);
 
+/* ---- which bank a song asks for, by name ---- */
+
+#define FM_BANK_EXT ".fmb"
+#define FM_BANK_DEFAULT_NAME "default.fmb"
+#define FM_BANK_WANT_SIDECAR 0u	/* "dir/song.mid" -> "dir/song.fmb" */
+#define FM_BANK_WANT_DEFAULT 1u	/* "dir/song.mid" -> "dir/default.fmb" */
+
+/* The path of the bank a song would play with, from its name alone: nothing is
+ * opened and no file system is involved, so the board's player and the host
+ * renderer can agree on the question before either goes looking. Only a .mid
+ * extension is replaced -- any other name keeps all of itself and gains ".fmb"
+ * -- and a name with no directory in it yields a bare name.
+ *
+ * Returns the length it wants, the NUL not counted; writes nothing at all if
+ * that is n or more, so a caller checks the return before using out. One rule
+ * for fw/app/midi_cmds.c and host/mid_render.c (tools/midi_send.py and
+ * tools/render_game.py keep their own copy of it, held to the same table by
+ * tests/test_synth.c and tests/test_midi_send.py). */
+unsigned fm_bank_song_path(const char *song, unsigned which, char *out, unsigned n);
+
 #ifdef __cplusplus
 }
 #endif

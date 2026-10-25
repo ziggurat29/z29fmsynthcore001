@@ -395,10 +395,21 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
 
 /* ---- rendering ---- */
 
+/* FM_NOINLINE keeps a function out of line where that was measured to matter.
+ * MSVC spells it differently and takes it in the same place; a compiler with
+ * neither spelling still compiles, it just may inline where we asked it not
+ * to, which costs flash rather than correctness. (host/build-win.bat builds
+ * this file with MSVC, so an unguarded __attribute__ here stops the native
+ * Windows build dead -- it did, between 542fa13 and the guard going in.) */
 #if defined(__GNUC__)
 #define FM_INLINE static inline __attribute__((always_inline))
+#define FM_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define FM_INLINE static inline
+#define FM_NOINLINE __declspec(noinline)
 #else
 #define FM_INLINE static inline
+#define FM_NOINLINE
 #endif
 
 /* smask as op_out takes it: FM_OPT_REGS=1 packs it above bit 15 so that it
@@ -415,7 +426,7 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
 /* Out of line on purpose: it runs once per sub-block, and inlined it was
  * copied into every op_pass instance and unswitched loop copy (~1 KB flash on
  * the F103, MEASURED). */
-static __attribute__((noinline)) uint32_t lin_gain(uint32_t a)
+static FM_NOINLINE uint32_t lin_gain(uint32_t a)
 {
 	return a >= FM_ATTEN_SILENT ? 0u : (uint32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8)) << 6;
 }

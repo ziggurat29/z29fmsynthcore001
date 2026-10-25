@@ -44,10 +44,10 @@ $(BUILD)/render_wav: render_wav.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 $(BUILD)/render_patches: render_patches.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ render_patches.c $(FM_SRC) -lm
 
-$(BUILD)/dro_render: dro_render.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/dro_render: dro_render.c hostargs.h $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ dro_render.c $(FM_SRC) -lm
 
-$(BUILD)/mid_render: mid_render.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/mid_render: mid_render.c hostargs.h $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ mid_render.c $(FM_SRC) -lm
 
 $(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
@@ -178,7 +178,11 @@ midi: $(BUILD)/render_patches
 
 # every DOSBox capture in DRO_DIR/*.dro -> build/<dir name>/<name>.wav (44.1 kHz);
 # e.g. DRO_DIR=../temp/dune2dro for tools/adl2dro's output.
-# STEREO=1 (here and in `mid`) renders stereo, as the board plays it
+# STEREO=1 (here and in `mid`) renders stereo, as the board plays it. These two
+# targets pass `--mono` or `--stereo` EXPLICITLY, never relying on the
+# renderer's own default (which is stereo): `dro`'s output is compared against
+# DOSBox's mono capture by tools/dro_compare.py, so mono has to stay this
+# target's default no matter what the tool does on its own.
 DRO_DIR ?= ../temp/dosboxcapture
 # (a shell glob, not $(wildcard): names may have spaces, "DUNE4_06-Ambient 05.dro";
 # the old .wavs go first, so renamed captures leave none behind)
@@ -187,19 +191,21 @@ dro: $(BUILD)/dro_render
 	@mkdir -p $(DRO_OUT)
 	@rm -f $(DRO_OUT)/*.wav
 	@n=0; for f in "$(DRO_DIR)"/*.dro; do [ -f "$$f" ] || continue; \
-		./$(BUILD)/dro_render "$$f" "$(DRO_OUT)/$$(basename "$$f" .dro).wav" $(if $(STEREO),-s) >/dev/null || exit 1; n=$$((n + 1)); done; \
+		./$(BUILD)/dro_render "$$f" "$(DRO_OUT)/$$(basename "$$f" .dro).wav" $(if $(STEREO),--stereo,--mono) >/dev/null || exit 1; n=$$((n + 1)); done; \
 	echo "$$n capture(s) -> $(DRO_OUT)"
 
 # every MIDI file in MID_DIR/*.mid and MID_DIR/*/*.mid -> build/mid/<name>.wav
 # (32 kHz, the board's rate); e.g. MID_DIR=../temp/mymidi for another folder
-# BANK=path.fmb plays them with an instrument bank (tools/learn_bank.py)
+# BANK=path.fmb plays them with an instrument bank (tools/learn_bank.py), passed
+# as `-b`; BANK=auto picks each song's own bank as the board does (<song>.fmb,
+# else default.fmb in the song's folder, else the built-in patches)
 MID_DIR ?= ../local/extracts/dune2
 BANK ?=
 STEREO ?=
 mid: $(BUILD)/mid_render
 	@mkdir -p $(BUILD)/mid
 	@for f in "$(MID_DIR)"/*.mid "$(MID_DIR)"/*/*.mid; do [ -f "$$f" ] || continue; \
-		./$(BUILD)/mid_render "$$f" "$(BUILD)/mid/$$(basename "$$f" .mid).wav" $(if $(BANK),-b $(BANK)) $(if $(STEREO),-s) \
+		./$(BUILD)/mid_render "$$f" "$(BUILD)/mid/$$(basename "$$f" .mid).wav" $(if $(BANK),-b $(BANK)) $(if $(STEREO),--stereo,--mono) \
 		|| exit 1; done
 
 clean:

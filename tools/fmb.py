@@ -41,6 +41,28 @@ FM_INSTR_4OP = 0x02		# the loader sets this one itself, from the entry kind
 PERC_FIRST = 35
 PERC_COUNT = 47
 FM_BANK_MAX = 128 + PERC_COUNT		# the board's whole entry pool, a 4-op entry taking two
+EXT = '.fmb'
+DEFAULT_NAME = 'default.fmb'
+
+
+def song_paths(song):
+    """The two banks a song asks for, in the order the board tries them: its
+    own beside it, then its folder's default.
+
+    The rule is fm_bank_song_path's (fw/core/fmsynth/fm_bank.c), so that this
+    agrees with the board's own player (fw/app/midi_cmds.c) and with
+    host/mid_render's --bank auto: only a .mid extension gives way, and any
+    other name keeps all of itself and just gains the suffix, so 'Song.midi'
+    asks for 'Song.midi.fmb'. Separators are counted either way and the
+    original one is kept, since neither can occur inside a FAT name -- which
+    also lets the same table hold both languages to the same answers
+    (tests/test_synth.c test_bank_path, tests/test_midi_send.py).
+
+    Pure string work: it says what to look for, not what is there."""
+    d = max(song.rfind('/'), song.rfind('\\')) + 1
+    name = song[d:]
+    k = len(name) - 4 if len(name) > 4 and name[-4:].lower() == '.mid' else len(name)
+    return song[:d + k] + EXT, song[:d] + DEFAULT_NAME
 
 
 def needs_opl3(r):

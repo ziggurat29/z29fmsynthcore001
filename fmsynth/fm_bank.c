@@ -197,3 +197,36 @@ void fm_bank_apply(const fm_bank_store_t *st, fm_synth_t *s)
 	fm_synth_drum_mode(s, (st->flags & FM_BANK_F_MELODIC_DRUMS) && st->nperc ? FM_DRUMS_MELODIC
 			: FM_DRUMS_RHYTHM);
 }
+
+unsigned fm_bank_song_path(const char *song, unsigned which, char *out, unsigned n)
+{
+	const char *name = song, *p;
+	unsigned d, k, want;
+
+	/* where the name starts: neither separator can occur inside a FAT name,
+	 * so taking both lets a host path through as well as a board one */
+	for (p = song; *p; p++)
+		if (*p == '/' || *p == '\\')
+			name = p + 1;
+	d = (unsigned)(name - song);
+	if (which == FM_BANK_WANT_DEFAULT) {
+		want = d + (unsigned)(sizeof FM_BANK_DEFAULT_NAME - 1u);
+		if (want < n) {
+			memcpy(out, song, d);
+			memcpy(out + d, FM_BANK_DEFAULT_NAME, sizeof FM_BANK_DEFAULT_NAME);
+		}
+		return want;
+	}
+	k = (unsigned)strlen(name);
+	/* only a .mid extension gives way; any other name keeps all of itself and
+	 * just gains the suffix, so "song.midi" asks for "song.midi.fmb" */
+	if (k > 4u && name[k - 4] == '.' && (name[k - 3] | 0x20) == 'm' && (name[k - 2] | 0x20) == 'i'
+			&& (name[k - 1] | 0x20) == 'd')
+		k -= 4u;
+	want = d + k + (unsigned)(sizeof FM_BANK_EXT - 1u);
+	if (want < n) {
+		memcpy(out, song, d + k);
+		memcpy(out + d + k, FM_BANK_EXT, sizeof FM_BANK_EXT);
+	}
+	return want;
+}

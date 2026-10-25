@@ -2282,6 +2282,53 @@ static void test_out_stage(void)
 }
 #endif /* FM_OPL3 */
 
+/* ---- which bank a song asks for ----
+ *
+ * One rule for the board's player (fw/app/midi_cmds.c) and the host renderer
+ * (host/mid_render.c), so this table is the specification rather than a
+ * description; tests/test_midi_send.py holds the Python copy to the same cases.
+ */
+static void test_bank_path(void)
+{
+	static const struct { const char *song, *side, *dflt; } t[] = {
+		/* a .mid gives its extension up, whatever its case */
+		{ "Song.mid",       "Song.fmb",          "default.fmb" },
+		{ "Song.MID",       "Song.fmb",          "default.fmb" },
+		{ "Song.Mid",       "Song.fmb",          "default.fmb" },
+		/* any other name keeps all of itself and just gains the suffix */
+		{ "Song.midi",      "Song.midi.fmb",     "default.fmb" },
+		{ "Song.rmi",       "Song.rmi.fmb",      "default.fmb" },
+		{ "Song",           "Song.fmb",          "default.fmb" },
+		{ ".mid",           ".mid.fmb",          "default.fmb" },
+		/* the directory comes along, and only the name is read */
+		{ "dune2/Song.mid", "dune2/Song.fmb",    "dune2/default.fmb" },
+		{ "/a/b/Song.mid",  "/a/b/Song.fmb",     "/a/b/default.fmb" },
+		{ "a\\b\\Song.mid", "a\\b\\Song.fmb",    "a\\b\\default.fmb" },
+		{ "a.mid/Song",     "a.mid/Song.fmb",    "a.mid/default.fmb" },
+		{ "x/",             "x/.fmb",            "x/default.fmb" },
+	};
+	char buf[64];
+	unsigned i, n;
+
+	for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+		n = fm_bank_song_path(t[i].song, FM_BANK_WANT_SIDECAR, buf, sizeof buf);
+		CHECK(n == strlen(t[i].side) && !strcmp(buf, t[i].side), "%s -> sidecar %s (%u), want %s",
+				t[i].song, buf, n, t[i].side);
+		n = fm_bank_song_path(t[i].song, FM_BANK_WANT_DEFAULT, buf, sizeof buf);
+		CHECK(n == strlen(t[i].dflt) && !strcmp(buf, t[i].dflt), "%s -> default %s (%u), want %s",
+				t[i].song, buf, n, t[i].dflt);
+	}
+	/* no room: the length it wanted, and not one byte written ("Song.fmb" is 8,
+	 * so 8 is the name without its NUL and 9 is exactly enough) */
+	memset(buf, '@', sizeof buf);
+	CHECK(fm_bank_song_path("Song.mid", FM_BANK_WANT_SIDECAR, buf, 8) == 8 && buf[0] == '@',
+			"room for the name but not its NUL: nothing written");
+	CHECK(fm_bank_song_path("dune2/Song.mid", FM_BANK_WANT_DEFAULT, buf, 17) == 17 && buf[0] == '@',
+			"default, one byte short: nothing written");
+	CHECK(fm_bank_song_path("Song.mid", FM_BANK_WANT_SIDECAR, buf, 9) == 8
+			&& !strcmp(buf, "Song.fmb"), "one more byte is enough");
+}
+
 int main(void)
 {
 	printf("test_env_times\n");   test_env_times();
@@ -2319,6 +2366,7 @@ int main(void)
 	printf("test_bank\n");        test_bank();
 	printf("test_bank_v2\n");     test_bank_v2();
 	printf("test_bank_stream\n"); test_bank_stream();
+	printf("test_bank_path\n");   test_bank_path();
 #if FM_OPL3
 	printf("test_opl3_synth\n");  test_opl3_synth();
 #endif

@@ -36,6 +36,7 @@ import time
 import mido
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fmb  # noqa: E402
 from board_port import pick_port  # noqa: E402
 from board_proto import KIND_BANK, LinkError  # noqa: E402
 
@@ -52,13 +53,16 @@ def find_port(want):
 def resolve_bank(song, bank):
     """(path or None, how) for 'song' under --bank 'bank': an explicit path
     wins outright, else sidecar, else default.fmb beside the song, else the
-    board's built-in patches."""
+    board's built-in patches.
+
+    Which names those are is fmb.song_paths' to say, which is the firmware's
+    rule (fm_bank_song_path), so that a song auditioned here asks for the same
+    bank it would ask for played off the board's own file tree."""
     if bank != BANK_AUTO:
         return bank, 'given'
-    side = os.path.splitext(song)[0] + '.fmb'
+    side, dflt = fmb.song_paths(song)
     if os.path.isfile(side):
         return side, 'sidecar'
-    dflt = os.path.join(os.path.dirname(os.path.abspath(song)), 'default.fmb')
     if os.path.isfile(dflt):
         return dflt, 'default.fmb'
     return None, 'built-in'
