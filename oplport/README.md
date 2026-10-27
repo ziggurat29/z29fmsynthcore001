@@ -1,6 +1,6 @@
-# oplport -- the packet half of the OPL port protocol
+# oplport -- the OPL port protocol
 
-**Read this first: this group is half a protocol, not all of it.**
+**Read this first: this group is the protocol, not the port.**
 
 The OPL port is a serial link that a PC (DOSBox-X's `oplemu=opl2board`, or our
 own tools) writes OPL register frames to. Those frames are write-only: fire and
@@ -9,14 +9,17 @@ identify, status, diagnostics, uploading an instrument bank -- is a **packet**
 instead, and packets are the only thing the port ever sends back, so both
 directions speak one framing.
 
-What lives here is that packet layer: the conversation. What does **not** live
-here is the register wire format the packets share the link with. See "The
-other half" below before you assume this directory is the protocol.
+Both halves live here: the register wire format (what is on the wire, and the
+decoder for it) and the packet layer (the conversation). What does **not** live
+here is any port's own business -- whose line it is, when it is listening, what
+it keeps, how long a half-written frame may wait. See "What is still not here"
+below before you assume this directory is a working port.
 
 ## Files
 
 | file | purpose |
 | --- | --- |
+| `opl_wire.[ch]` | the register wire format: the two byte forms, the three protocols over them, the address space and command page, and the decoder that turns a burst of bytes into register writes through a caller's sink |
 | `opl_link.[ch]` | one port's conversation: packet assembly, request dispatch, replies, and the chunked transfer state machine (BEGIN / DATA / END / ABORT) with its CRC and sequence checks |
 | `opl_sysex.[ch]` | the same packets wrapped as MIDI System Exclusive on the USB-MIDI port, for a sender that has only MIDI; plus a reply to MIDI's own Identity Request |
 
@@ -49,23 +52,38 @@ short, the CRC catches anything else.
 `opl_sysex` is the same body, the same `pkt7` packing and the same decoder,
 wrapped as `F0 7D 46 4D <symbols> F7` with no length (the `F7` ends it).
 
-## The other half, which is not here
+## What the wire format is
 
-The **register wire format** is still in `fw/app/opl_listen.[ch]`:
+The other half, and the one a register stream actually arrives as. `opl_wire.h`
+has it in full; in outline:
 
-- the 3-byte framed write and its 13-bit address field;
-- the chip's own `0x000`-`0x1FF`, and `0x200`-`0x3FF` reserved for a real OPL3
-  Duo's second chip;
-- our command page at `0x1800`-`0x1BFF` (`0x400`-`0x17FF` is reserved and
-  unused), with the packet headers above documented here starting at `0x1C00`.
+- two byte forms -- 2 raw bytes (opl2board: register then value, bank 0 only),
+  or 3 framed ones carrying a 13-bit address, where only the first byte has
+  bit 7 set and so the stream self-synchronises;
+- three protocols over those two forms, differing only in what is in reach:
+  ours (framed, command page, packets), opl3duoboard (the same frames, strictly
+  nothing else), opl2board;
+- the address space: the chip's own `0x000`-`0x1FF`, `0x200`-`0x3FF` reserved
+  for a real OPL3 Duo's second chip, `0x400`-`0x17FF` reserved and unused, our
+  command page at `0x1800`-`0x1BFF`, and the packet headers above from `0x1C00`.
 
-It is still there because in `opl_listen.c` that decoding is entangled with
-things that are not portable at all: arming and disarming the port, the 250 ms
-frame guard, the byte and error counters, and FreeRTOS park/resume so the one
-USB console can be a command line again. Extracting it as `opl_wire.[ch]` is
-planned as its own commit; until that happens, lifting `oplport` into another
-project gets you the conversation and leaves you to supply the frame decoder
-that feeds it.
+`opl_wire.c` is the decoder for all three. It has no clock, no file-scope
+state, no buffer and nowhere to put what it decodes: bytes in as they arrive,
+register writes out through the caller's sink, and everything it remembers
+between calls in an `opl_wire_t` the caller owns. A half-written frame is
+dropped when the *caller* says the line has been quiet too long
+(`opl_wire_gap`), because how long that is belongs to the link and not to the
+format.
+
+## What is still not here
+
+A working port is this group plus a policy, and the policy is the consumer's.
+`fw/app/opl_listen.[ch]` is ours, and it is where everything unportable stayed:
+arming and disarming the session, the 4 KB capture, the 512-entry ring that
+crosses the writes to the synth task, the 250 ms frame guard's clock, the
+`--silent` and OPL2-only session switches, parking and resuming so the one USB
+console can be a command line again, and FreeRTOS. Read it as the reference
+consumer, not as part of the module.
 
 `core/stream/pkt7.[ch]` is a third piece, and it stayed put deliberately:
 8-to-7 packing and CRC-16/CCITT-FALSE are generic (MIDI SysEx needs them as
@@ -84,27 +102,27 @@ dependency.
   caller installs a mutex through `opl_link_set_lock()` -- two function
   pointers, no RTOS type crosses the boundary.
 
-Build-time configuration, and here the group is **less clean than the FM
-groups, measured**: both translation units are wrapped in app-level gates, and
-`opl_sysex.c` reads two more macros it does not define or include a default
-for. Compiling it with only `-DAPP_SYSEX=1` fails:
+Build-time configuration: **five macros, all `OPLPORT_*`, all defaulted in this
+group's own headers**. Nothing here reads an `APP_*` or an `FM_*` macro, which
+is the point -- a project that drops this directory in has never heard of them,
+and `-c fw/core/oplport/*.c` with no `-D` at all gives it a whole working port.
 
-```
-opl_sysex.c:116: error: 'APP_DEVICE' undeclared
-opl_sysex.c:116: error: 'FM_OPL3' undeclared
-```
+| macro | default | read by | effect |
+| --- | --- | --- | --- |
+| `OPLPORT_WIRE` | 1 | `opl_wire.c` | 0 compiles the file to nothing |
+| `OPLPORT_LINK` | 1 | `opl_link.c` | 0 compiles the file to nothing (and the wire then drops packet bodies without reaching for it) |
+| `OPLPORT_SYSEX` | 1 | `opl_sysex.c` | 0 compiles the file to nothing |
+| `OPLPORT_DEVICE` | 0 | `opl_sysex.c` | the Identity Reply's member code: 1 a device build, 0 a full one |
+| `OPLPORT_CHIP` | 3 | `opl_sysex.c` | the Identity Reply's chip byte: 3 an OPL3, 2 an OPL2 |
 
-| macro | needed by | effect |
-| --- | --- | --- |
-| `APP_OPL_LISTEN` | `opl_link.c` | 0 compiles the file to nothing |
-| `APP_SYSEX` | `opl_sysex.c` | 0 compiles the file to nothing |
-| `APP_DEVICE` | `opl_sysex.c` | the Identity Reply's member code: device build or full build |
-| `FM_OPL3` | `opl_sysex.c` | the Identity Reply's chip byte (`0x03` or `0x02`) |
+The first three are "is this part in". The last two are not switches at all but
+the two build facts an identity reply has to state; they are built facts, not
+behaviour, and a consumer whose build is neither says so on the command line or
+trims the reply.
 
-All four must be defined on the command line (or by a build header the caller
-supplies). These are built facts reported in an identity reply, not behaviour,
-but the build will not compile without them. A consumer lifting this group out
-either defines them or trims the identity reply.
+This firmware drives all five from its own knobs in `fw/Makefile`
+(`-DOPLPORT_WIRE=$(APP_OPL_LISTEN)` and so on), which is why grepping `fw/core/`
+for `APP_SYSEX` finds nothing.
 
 ## Integration contract
 
@@ -124,8 +142,27 @@ reply and must **never block** (on this board it drops instead);
 each kind of transfer goes. Any of the text callbacks may be NULL -- a request
 with no answer gets an empty line.
 
-The decoder side is fed from whatever reads the wire (`fw/app/opl_listen.c` for
-the OPL port, `opl_sysex.c` for USB-MIDI), from that link's task and no other:
+On the OPL port the decoder is `opl_wire.c`, and it is driven the same way --
+the caller allocates it, feeds it, and owns the clock:
+
+```c
+static bool wrote(void *ctx, uint16_t reg, uint8_t val);  /* true: stop here */
+static const opl_wire_sink_t k_sink = { NULL, wrote };
+static opl_wire_t s_wire;        /* the caller allocates it: 40 bytes on the host, 24 on ARM */
+
+opl_wire_init(&s_wire, OPL_PROTO_NATIVE, &k_sink, &s_link);  /* link may be NULL */
+k = opl_wire_feed(&s_wire, buf, n);  /* how many bytes were the stream's */
+opl_wire_gap(&s_wire);           /* the caller's frame guard fired */
+```
+
+`opl_wire_feed` returns short of `n` only when the sink asked it to stop, which
+is how a command that hands the line back to a console (`OPL_CMD_PARK`) says
+exactly where the stream ended. Whether any address means that is the sink's
+policy, never the wire's.
+
+The link's own decoder side is fed from whatever reads the wire (`opl_wire.c`
+for the OPL port, `opl_sysex.c` for USB-MIDI), from that link's task and no
+other:
 
 ```c
 opl_link_start(&s_link);              /* a header was read; symbols follow */
@@ -139,7 +176,9 @@ opl_link_reset(&s_link);              /* arming: drop the packet, abort the tran
 `opl_link_encode()` is the other direction, for a sender: header plus packed
 body into a caller-supplied buffer.
 
-Two pieces of state are **not** caller-owned, and you should know which:
+Two pieces of state are **not** caller-owned, and you should know which --
+`opl_wire.c` is not one of them, having no file-scope state at all (measured:
+its `bss` is 0 below, on the host and on ARM alike):
 
 - `opl_link.c` keeps one file-scope transfer owner, because the sinks are the
   *device's* and not a port's. One transfer at a time, device-wide; the most
@@ -154,47 +193,53 @@ Two pieces of state are **not** caller-owned, and you should know which:
   collects waits in that buffer, and a reply due while one waits is dropped --
   nothing here ever waits for the PC.
 
-Reference integration: `fw/app/opl_listen.c` (the OPL port's frame decoder
-feeding `opl_link_*`), `fw/app/bank_rx.c` (a sink: a bank image arriving in
+Reference integration: `fw/app/opl_listen.c` (the OPL port, feeding
+`opl_wire_*` and owning the ring the writes come out into),
+`fw/app/bank_rx.c` (a sink: a bank image arriving in
 pieces, handed to `fm_bank_feed()`), and `tests/test_opl_listen.c`, which
 exercises the whole conversation on the host. `tools/board_proto.py` is the
 host-side sender.
 
 ## Measured code size
 
-Host x86-64, gcc 13.3, `-Os`, with `-DAPP_OPL_LISTEN=1 -DAPP_SYSEX=1
--DAPP_DEVICE=0 -DFM_OPL3=1` (`size`, bytes). Indicative of relative weight, not
-ARM truth; there is no `make` target for them -- `fw/core/README.md` gives the
-command.
+Host x86-64, gcc 13.3, `-Os`, with no `-D` at all (`make -C host modsize`,
+which is where these come from; `size`, bytes). Indicative of relative weight,
+not ARM truth.
 
 | translation unit | text | data | bss |
 | --- | --- | --- | --- |
+| `opl_wire.c` | 791 | 0 | 0 |
 | `opl_link.c` | 2618 | 0 | 24 |
 | `opl_sysex.c` | 1668 | 1 | 1072 |
-| total | 4286 | 1 | 1096 |
+| total | 5077 | 1 | 1096 |
 | `core/stream/pkt7.c` (not in this group) | 364 | 0 | 0 |
 
+`opl_wire.c` has no state of its own: every byte it remembers is in the caller's
+`opl_wire_t`, 40 bytes on the host and 24 on ARM (`-fshort-enums` there).
 `opl_link.c`'s 24 bytes of bss are the device-wide transfer owner and the lock
 hooks. `opl_sysex.c`'s 1072 are its static link and reply buffer. RAM otherwise
 is one `opl_link_t` per port, which the caller allocates: 720 bytes on the
 host, most of it the reply text, reply body and encoded wire buffers sized by
 `OPL_LINK_REPLY_MAX`.
 
-With `APP_OPL_LISTEN=0` and `APP_SYSEX=0` both units compile to 32 bytes of
-text and nothing else, which is how a board that has no OPL port pays nothing.
+`OPLPORT_CHIP=2` (an OPL2 build) changes one byte of a reply and nothing
+measurable. Set `OPLPORT_WIRE`, `OPLPORT_LINK` and `OPLPORT_SYSEX` to 0 and the
+three units compile to 32 bytes of text and nothing else, which is how a board
+with no OPL port pays nothing.
 
 ## Building it standalone
 
 ```sh
-gcc -Os -DAPP_OPL_LISTEN=1 -DAPP_SYSEX=1 -DAPP_DEVICE=0 -DFM_OPL3=1 \
-    -I fw/core/oplport -I fw/core/stream \
-    -c fw/core/oplport/*.c
+gcc -Os -I fw/core/oplport -I fw/core/stream -c fw/core/oplport/*.c
 ```
+
+Two `-I` paths, no `-D`, and that is the whole of it.
 
 `tests/modules/p_oplport.c` is a link probe that compiles this group with only
 those two `-I` paths and links it with only `oplport` and
-`core/stream/pkt7.c`; `make -C host modules` builds it, with exactly the four
-`-D`s above. That probe is what keeps "no chip, no synth, no RTOS in here"
-true, and it is also what will need updating when the register wire format
-moves out of `fw/app/opl_listen.c`. It is a link probe and is never run;
+`core/stream/pkt7.c`; `make -C host modules` builds it. That probe is what
+keeps "no chip, no synth, no RTOS in here" true -- and, since it passes no
+`-D` either, that the defaults above really do arrive usable. It touches
+`opl_wire_*`, `opl_link_*` and `opl_sysex_*`, so a part that stops being
+reachable on its own stops linking. It is a link probe and is never run;
 `tests/test_opl_listen.c` exercises the protocol itself.

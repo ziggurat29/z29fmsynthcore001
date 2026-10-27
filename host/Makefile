@@ -41,7 +41,7 @@ FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test modules wav waves patches midi mid dro demo clean
+.PHONY: all test modules modsize wav waves patches midi mid dro demo clean
 all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/console_demo
 
 $(BUILD):
@@ -138,11 +138,14 @@ PUI_FLAGS := -DAPP_FS=1 -DAPP_FILES=1 -DAPP_SEEK=1 -DAPP_PLAYER_UI=1 -I$(APP) -I
 $(BUILD)/test_player_ui: ../tests/test_player_ui.c $(APP)/player_ui.c $(APP)/app.h $(APP)/synth.h $(APP)/player.h $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(PUI_FLAGS) -o $@ ../tests/test_player_ui.c $(APP)/player_ui.c $(CON_SRC)
 
-# app/opl_listen.c (the 'opl listen' register decoder) on its own: the
-# file is compiled into the test, with FreeRTOS's tick stubbed (tests/stubs)
-OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -DAPP_DEVICE=0 -I$(APP) -I$(OPLPORT) -I../fw/core/stream -I../tests/stubs
+# app/opl_listen.c (the 'opl listen' port) and the wire format it decodes, on
+# their own: the files are compiled into the test, with FreeRTOS's tick
+# stubbed (tests/stubs). Only the app's own switch is passed -- what
+# core/oplport reads it reads from its own OPLPORT_* defaults, which is
+# exactly what a project dropping that directory in would get.
+OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -I$(APP) -I$(OPLPORT) -I../fw/core/stream -I../tests/stubs
 
-$(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/opl_listen.h $(OPLPORT)/opl_link.c $(OPLPORT)/opl_link.h $(OPLPORT)/opl_sysex.c $(OPLPORT)/opl_sysex.h ../fw/core/stream/pkt7.c ../fw/core/stream/pkt7.h $(APP)/app.h ../tests/stubs/FreeRTOS.h ../tests/stubs/task.h | $(BUILD)
+$(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/opl_listen.h $(OPLPORT)/opl_wire.c $(OPLPORT)/opl_wire.h $(OPLPORT)/opl_link.c $(OPLPORT)/opl_link.h $(OPLPORT)/opl_sysex.c $(OPLPORT)/opl_sysex.h ../fw/core/stream/pkt7.c ../fw/core/stream/pkt7.h $(APP)/app.h ../tests/stubs/FreeRTOS.h ../tests/stubs/task.h | $(BUILD)
 	$(CC) $(CFLAGS) $(OPL_LISTEN_FLAGS) -o $@ ../tests/test_opl_listen.c
 
 # the '+++' detector in front of the listener (core/stream, portable: no stubs)
@@ -179,11 +182,14 @@ MOD_DRO  := $(FMDRO)/fm_dro.c
 # the GM layer as an event sink (no files), and the file player (no wire MIDI)
 MOD_GM   := $(FMMIDI)/fm_patches.c $(FMMIDI)/fm_synth.c $(FMMIDI)/fm_midi.c $(FMMIDI)/fm_bank.c
 MOD_SMF  := $(FMMIDI)/fm_patches.c $(FMMIDI)/fm_synth.c $(FMMIDI)/fm_evsynth.c $(FMMIDI)/fm_smf.c
-# oplport's two halves are each behind the feature that asks for them, and the
-# SysEx identity reply names the build it speaks for (as the firmware compiles
-# them, fw/Makefile): knobs, not couplings -- a port with both halves in is
-# what we want probed, and the probe is no device
-MOD_PORT := -DAPP_OPL_LISTEN=1 -DAPP_SYSEX=1 -DAPP_DEVICE=0 $(OPLPORT)/opl_link.c $(OPLPORT)/opl_sysex.c $(STR)/pkt7.c
+# oplport takes no -D at all, and that is the point of the exercise: every
+# OPLPORT_* switch defaults to "in" in the group's own headers, so a project
+# that drops the directory in gets a working port -- both halves of it, and an
+# identity reply for a full OPL3 build -- without being told anything. The
+# firmware drives those same switches from its APP_* knobs (fw/Makefile); if
+# that ever became the only way to get a usable default, this line would have
+# to grow a -D again and the gate would say so.
+MOD_PORT := $(OPLPORT)/opl_wire.c $(OPLPORT)/opl_link.c $(OPLPORT)/opl_sysex.c $(STR)/pkt7.c
 MOD_SRC  := $(wildcard $(MODDIR)/*.c)
 
 # one line per group, every group tried even after one fails (a single first
@@ -206,6 +212,75 @@ modules: $(MOD_SRC) | $(BUILD)
 	probe fmmidi  -I$(FMOPL) -I$(FMMIDI) $(MODDIR)/p_fmmidi.c $(MOD_OPL) $(MOD_GM); \
 	probe fmsmf   -I$(FMOPL) -I$(FMPLAY) -I$(FMMIDI) $(MODDIR)/p_fmsmf.c $(MOD_OPL) $(MOD_PLAY) $(MOD_SMF); \
 	probe oplport -I$(STR) -I$(OPLPORT) $(MODDIR)/p_oplport.c $(MOD_PORT); \
+	exit $$fail
+
+# ---- per-module code size -------------------------------------------------
+# Sibling of the gate above: `modules` says the grouping still holds, this
+# says what each group costs. The figures quoted in fw/core/*/README.md were
+# taken by hand once; this is where they get refreshed from.
+#
+# These are host x86-64 figures and nothing more. ARM Thumb-2 code is a
+# different size, so read them as the relative weight of one unit against
+# another, never as firmware sizes; only the `const` tables in
+# fmopl/fm_tables.c are the same bytes on any target.
+#
+# -Os, not the harness's -O2, because that is the shape the firmware is built
+# in and at -O2 all of this is noticeably larger. No -Werror either: a size
+# measurement that refuses to report because another optimisation level
+# warned somewhere is a pointless failure mode -- a warning is printed and
+# measured, only a compile that actually fails fails the target.
+#
+# Own object directory, like test_synth_opl2 has its own binary, so measuring
+# never invalidates anything `test` built. FM_OPL3=0 (or FM_OPT_*=0) on the
+# command line measures that build instead, which is where the second column
+# in the group READMEs comes from.
+MODSIZE_DIR   := $(BUILD)/modsize
+MODSIZE_FLAGS := -std=c11 -Os -Wall -Wextra -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN)
+# the FM groups are measured with the harness's include paths; oplport is
+# measured the way the gate above links it -- its own group plus core/stream,
+# and no -D, which is every part of the port compiled in (that is what the
+# OPLPORT_* defaults are; set one to 0 and its unit is 32 bytes of text and
+# the figure says nothing about the port)
+MODSIZE_FM_INC   := $(addprefix -I,$(FM_DIRS))
+MODSIZE_PORT_INC := -I$(OPLPORT) -I$(STR)
+# a $(wildcard) per group, so a file added to a group turns up here unasked.
+# pkt7.c is measured too, because oplport cannot link without it -- but under
+# its own `stream` label and outside oplport's total: the file belongs to
+# core/stream, it is generic framing, and it is not oplport's to pay for
+MODSIZE_FMOPL   := $(wildcard $(FMOPL)/*.c)
+MODSIZE_FMPLAY  := $(wildcard $(FMPLAY)/*.c)
+MODSIZE_FMDRO   := $(wildcard $(FMDRO)/*.c)
+MODSIZE_FMMIDI  := $(wildcard $(FMMIDI)/*.c)
+MODSIZE_OPLPORT := $(wildcard $(OPLPORT)/*.c)
+MODSIZE_STREAM  := $(STR)/pkt7.c
+
+# one line per translation unit, a TOTAL line per group, a grand total last
+# (which does include pkt7.c, since someone has to carry it); every group is
+# measured even after one fails, as above
+modsize: | $(BUILD)
+	@mkdir -p $(MODSIZE_DIR)
+	@fail=0; : >$(MODSIZE_DIR)/sizes.txt; \
+	group() { \
+		g=$$1; inc=$$2; shift 2; \
+		for f in "$$@"; do \
+			o=$(MODSIZE_DIR)/$$g.$$(basename $$f .c).o; \
+			if $(CC) $(MODSIZE_FLAGS) $$inc -c $$f -o $$o 2>$$o.log; then \
+				if [ -s $$o.log ]; then echo "modsize: WARN  $$g $$f"; sed 's/^/  /' $$o.log; fi; \
+				size $$o | awk -v g=$$g -v n=$$f 'NR==2 { print g, n, $$1, $$2, $$3 }' >>$(MODSIZE_DIR)/sizes.txt; \
+			else \
+				echo "modsize: FAIL  $$g $$f"; \
+				sed 's/^/  /' $$o.log; \
+				fail=1; \
+			fi; \
+		done; \
+	}; \
+	group fmopl   "$(MODSIZE_FM_INC)" $(MODSIZE_FMOPL); \
+	group fmplay  "$(MODSIZE_FM_INC)" $(MODSIZE_FMPLAY); \
+	group fmdro   "$(MODSIZE_FM_INC)" $(MODSIZE_FMDRO); \
+	group fmmidi  "$(MODSIZE_FM_INC)" $(MODSIZE_FMMIDI); \
+	group oplport "$(MODSIZE_PORT_INC)" $(MODSIZE_OPLPORT); \
+	group stream  "$(MODSIZE_PORT_INC)" $(MODSIZE_STREAM); \
+	awk 'function L(a,b,c,d,e){printf "modsize: %-8s %-21s text=%-6d data=%-5d bss=%d\n",a,b,c,d,e} $$1!=G{if(G!="")L(G,"TOTAL",gt,gd,gb);G=$$1;gt=gd=gb=0} {n=$$2;sub(/^\.\.\/fw\/core\//,"",n);L($$1,n,$$3,$$4,$$5);gt+=$$3;gd+=$$4;gb+=$$5;at+=$$3;ad+=$$4;ab+=$$5} END{if(G!="")L(G,"TOTAL",gt,gd,gb);L("all","GRAND TOTAL",at,ad,ab)}' $(MODSIZE_DIR)/sizes.txt; \
 	exit $$fail
 
 test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2

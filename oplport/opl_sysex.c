@@ -3,7 +3,7 @@
 #include "opl_sysex.h"
 #include "pkt7.h"
 
-#if APP_SYSEX
+#if OPLPORT_SYSEX
 
 /* USB-MIDI 1.0 code index number -> MIDI bytes the packet carries */
 static const uint8_t k_cin_len[16] = { 0, 0, 2, 3, 3, 1, 2, 3, 3, 3, 3, 3, 2, 2, 3, 1 };
@@ -113,7 +113,7 @@ static void sx_byte(uint8_t b)
 static void identity_reply(uint8_t id)
 {
 	const uint8_t r[] = { 0xF0u, 0x7Eu, id, 0x06u, 0x02u, OPL_SYSEX_ID0, OPL_SYSEX_ID1, OPL_SYSEX_ID2,
-			APP_DEVICE ? OPL_SYSEX_MEMBER_DEVICE : OPL_SYSEX_MEMBER_FULL, FM_OPL3 ? 0x03u : 0x02u,
+			OPLPORT_DEVICE ? OPL_SYSEX_MEMBER_DEVICE : OPL_SYSEX_MEMBER_FULL, (uint8_t)OPLPORT_CHIP,
 			(uint8_t)OPL_LINK_PROTO, 0, 0, 0, 0xF7u };
 
 	(void)tx_queue(r, sizeof r);	/* dropped if a reply still waits */

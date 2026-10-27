@@ -23,7 +23,7 @@ it needs no game to cooperate. An OPL3 capture is the only easy way to exercise
 the second register bank.
 
 --reset, --silence, --stereo and --volume send the firmware's own command
-frames (the command page, fw/app/opl_listen.h), one frame each, before the
+frames (the command page, fw/core/oplport/opl_wire.h), one frame each, before the
 capture. --identify, --status and --diag are questions, so they are packets
 (fw/core/oplport/opl_link.h, tools/board_proto.py), and their answers are the only thing an
 armed port ever says -- --identify being the way to ask "is there anything
@@ -88,7 +88,7 @@ def enc_framed(reg, val):
     return bytes(((reg >> 6) | 0x80, ((reg & 0x3F) << 1) | (val >> 7), val & 0x7F))
 
 
-# The command page and packets (fw/app/opl_listen.h, fw/core/oplport/opl_link.h) live in
+# The command page and packets (fw/core/oplport/opl_wire.h, opl_link.h) live in
 # board_proto.py, the one implementation of our protocol: commands are ADDRESSES in
 # the 13-bit space the framed form already carries (write-only), and the two
 # questions -- identify, status -- are packets, which is what the port answers.
@@ -238,7 +238,7 @@ def main():
 
     if a.arm and not a.dump:
         # Arming names the same protocol at the other end, by the same name:
-        # nothing is sniffed, so the two have to agree (fw/app/opl_listen.h).
+        # nothing is sniffed, so the two have to agree (fw/core/oplport/opl_wire.h).
         cmd = "opl listen" + ("" if a.proto == "native" else " --proto=" + a.proto)
         print("arming on %s: %s" % (a.arm, cmd))
         sys.stdout.write("  " + console(a.arm, cmd).strip().replace("\n", "\n  ") + "\n")

@@ -1,6 +1,6 @@
 """Our OPL port's protocol, host side: frames, packets, and a client for them.
 
-The one Python implementation of the wire format (fw/app/opl_listen.h,
+The one Python implementation of the wire format (fw/core/oplport/opl_wire.h,
 fw/core/oplport/opl_link.h); dro_serial.py and console_test.py use it rather than
 keeping encoders of their own.
 
@@ -33,7 +33,7 @@ board's MIDI must be two-way. --midi picks that instead of a serial port.
 import struct
 import time
 
-# ---- the address space (fw/app/opl_listen.h) ----
+# ---- the address space (fw/core/oplport/opl_wire.h) ----
 CMD_PAGE = 0x1800
 CMD_SILENCE = 0x1801		# trigger: cut every envelope, keep the registers
 CMD_RESET = 0x1802		# trigger: every register to zero, as a fresh chip

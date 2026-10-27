@@ -3,7 +3,7 @@
 #include "opl_link.h"
 #include "pkt7.h"
 
-#if APP_OPL_LISTEN
+#if OPLPORT_LINK
 
 #define ARGS_MAX (sizeof ((opl_link_t *)0)->args)
 #define STAGE (sizeof ((opl_link_t *)0)->x.stage)

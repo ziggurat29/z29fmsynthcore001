@@ -1,12 +1,12 @@
 /* Packets on the OPL port: the half of our protocol that is a conversation.
  *
  * The port's register frames -- chip writes and the command page -- are
- * write-only: fire and forget, applied in order with the music (opl_listen.h).
+ * write-only: fire and forget, applied in order with the music (opl_wire.h).
  * Anything that wants an answer is a PACKET instead, and packets are the only
  * thing the port ever sends back, so both directions speak one framing.
  *
  * On the wire a packet is a frame in the address range 0x1C00-0x1FFF whose
- * low 10 address bits are a length (opl_listen.c decodes it):
+ * low 10 address bits are a length (opl_wire.c decodes it):
  *
  *	b0 = 0xF0 | (N >> 6)	b1 = (N & 0x3F) << 1 | 0	then N symbols, bit 7 clear
  *
@@ -35,7 +35,7 @@
  * transfer cut short, the CRC anything else.
  *
  * A link is one port's conversation: the packet in hand, the transfer it has
- * open, its counts. The OPL port has one (opl_listen_link), USB-MIDI SysEx
+ * open, its counts. The OPL port has one (fw/app/opl_listen.h's), USB-MIDI SysEx
  * another (opl_sysex.h), the same packets wrapped differently. Each link runs
  * on the task that feeds it and on that alone; a sink that must hand off to
  * another task does so itself.
@@ -53,6 +53,15 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "pkt7.h"
+
+/* OPLPORT_LINK=0 compiles opl_link.c to nothing, for a build with no OPL port
+ * at all; the declarations stay, as opl_wire.h's do. The switch is this
+ * group's own on purpose -- the firmware drives it from its APP_OPL_LISTEN
+ * (fw/Makefile), and a project dropping this directory in has no such knob
+ * and needs none to get a working port. */
+#ifndef OPLPORT_LINK
+#define OPLPORT_LINK 1
+#endif
 
 #define OPL_LINK_PROTO		4u	/* 'identify' p=, and the MIDI identity reply's */
 #define OPL_LINK_MAX_SYMS	1023u	/* N is 10 bits */
@@ -153,7 +162,7 @@ void opl_link_init(opl_link_t *l, const opl_link_ops_t *ops);
  * mutex; NULL, the default, for none). Set before any link is fed. */
 void opl_link_set_lock(void (*lock)(void), void (*unlock)(void));
 
-/* The decoder's side (opl_listen.c, opl_sysex.c), the link's task only. */
+/* The decoder's side (opl_wire.c, opl_sysex.c), the link's task only. */
 void opl_link_start(opl_link_t *l);	/* a header was read: a body of symbols follows */
 void opl_link_sym(opl_link_t *l, uint8_t sym);	/* the next body symbol */
 void opl_link_done(opl_link_t *l);	/* the last of the body came */

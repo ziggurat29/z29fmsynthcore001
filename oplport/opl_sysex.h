@@ -29,8 +29,8 @@
  *	F0 7E <id> 06 02  7D  46 4D  <kind> <chip>  <p> 00 00 00  F7
  *
  * the request's own <id> echoed; our manufacturer ID (7D); family "FM", as
- * our SysEx; member <kind> 01 the full build, 02 the device build (fw/device),
- * <chip> 02 or 03 for an OPL2 or OPL3 build; revision <p>, the protocol's
+ * our SysEx; member <kind> 01 the full build, 02 the device build (OPLPORT_DEVICE
+ * below), <chip> OPLPORT_CHIP, 02 or 03; revision <p>, the protocol's
  * version as 'identify' gives it (OPL_LINK_PROTO), then zeros. Built facts,
  * not the session's: '--opl2-only' does not change <chip>; 'identify' over
  * our SysEx tells the rest. The request still goes on to the synth, as every
@@ -46,6 +46,28 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "opl_link.h"
+
+/* OPLPORT_SYSEX=0 compiles opl_sysex.c to nothing, as OPLPORT_LINK=0 does
+ * opl_link.c: this half needs a two-way USB-MIDI port to be worth anything,
+ * and a build without one leaves it out (the firmware's APP_SYSEX drives it,
+ * fw/Makefile).
+ *
+ * The other two are not switches at all but the two build facts the Identity
+ * Reply above has to state, and they have no behaviour behind them. They are
+ * defaulted so that the group compiles and answers something sane with no -D
+ * at all; a consumer whose build is neither says so on the command line, or
+ * trims the reply. */
+#ifndef OPLPORT_SYSEX
+#define OPLPORT_SYSEX 1
+#endif
+/* 1: a device build (a bare OPL board, fw/device), 0: a full one */
+#ifndef OPLPORT_DEVICE
+#define OPLPORT_DEVICE 0
+#endif
+/* the chip behind the port, as the reply's <chip> byte: 2 an OPL2, 3 an OPL3 */
+#ifndef OPLPORT_CHIP
+#define OPLPORT_CHIP 3
+#endif
 
 #define OPL_SYSEX_ID0 0x7Du	/* non-commercial */
 #define OPL_SYSEX_ID1 0x46u	/* 'F' */
