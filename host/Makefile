@@ -2,11 +2,16 @@
 # Run in the embeddedfmmidi-host container (tools/docker/host) from the repo root, e.g.:
 #   MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/w" -w /w embeddedfmmidi-host make -C host test
 
-FM      := ../fw/core/fmsynth
+FMOPL   := ../fw/core/fmopl
+FMPLAY  := ../fw/core/fmplay
+FMDRO   := ../fw/core/fmdro
+FMMIDI  := ../fw/core/fmmidi
+FM_DIRS := $(FMOPL) $(FMPLAY) $(FMDRO) $(FMMIDI)
 BUILD   := build
 CC      ?= gcc
 # the host harness builds the synth core with OPL3 in, like the BlackPill;
-# FM_OPL3=0 checks the OPL2-only build (what the BluePill gets)
+# FM_OPL3=0 checks the OPL2-only build -- a development clamp, not any board's:
+# fw/Makefile and fw/boards/bluepill_f103/board.mk both default FM_OPL3 ?= 1
 FM_OPL3 ?= 1
 # FM_OPT_REGS=1: the synth loop's register-pressure layout (fw/Makefile); the
 # renders must not change. Use another BUILD= per value (no rebuild on a flag).
@@ -14,8 +19,12 @@ FM_OPT_REGS ?= 1
 # FM_OPT_LIN=1: linear sine x interpolated gain amplitude path (fw/Makefile);
 # NOT bit-identical (rounding differs). Use another BUILD= per value.
 FM_OPT_LIN ?= 1
-CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN) -I$(FM)
-FM_SRC  := $(wildcard $(FM)/*.c)
+# the flags without any -I: the module-isolation gate below needs to hand each
+# group its own include paths and only those, so it starts from these
+CFLAGS_NOINC := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN)
+CFLAGS  := $(CFLAGS_NOINC) $(addprefix -I,$(FM_DIRS))
+FM_SRC  := $(wildcard $(addsuffix /*.c,$(FM_DIRS)))
+FM_HDR  := $(wildcard $(addsuffix /*.h,$(FM_DIRS)))
 STR     := ../fw/core/stream
 CON     := ../fw/core/console
 CON_INC := -I$(STR) -I$(CON)
@@ -32,31 +41,39 @@ FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
-.PHONY: all test wav waves patches midi mid dro demo clean
+.PHONY: all test modules wav waves patches midi mid dro demo clean
 all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/render_wav: render_wav.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/render_wav: render_wav.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ render_wav.c $(FM_SRC) -lm
 
-$(BUILD)/render_patches: render_patches.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/render_patches: render_patches.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ render_patches.c $(FM_SRC) -lm
 
-$(BUILD)/dro_render: dro_render.c hostargs.h $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/dro_render: dro_render.c hostargs.h $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ dro_render.c $(FM_SRC) -lm
 
-$(BUILD)/mid_render: mid_render.c hostargs.h $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/mid_render: mid_render.c hostargs.h $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ mid_render.c $(FM_SRC) -lm
 
-$(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_synth.c $(FM_SRC) -lm
 
-$(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+# the same tests on the OPL2-only core (FM_OPL3=0, the development clamp): the
+# flag is baked into $(CFLAGS), so it is overridden here and the binary carries
+# its own name -- a -D on the command line alone would not rebuild one that was
+# already built the other way, which is why the OPL3 and OPL2 builds can never
+# be the same file (see BUILD= above)
+$(BUILD)/test_synth_opl2: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) -UFM_OPL3 -DFM_OPL3=0 -o $@ ../tests/test_synth.c $(FM_SRC) -lm
+
+$(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_fmop.c $(FM_SRC) -lm
 
-$(BUILD)/test_opl_waves: ../tests/test_opl_waves.c $(FM_SRC) $(wildcard $(FM)/*.h) | $(BUILD)
+$(BUILD)/test_opl_waves: ../tests/test_opl_waves.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_opl_waves.c $(FM_SRC) -lm
 
 $(BUILD)/test_console: ../tests/test_console.c $(CON_SRC) $(CON_HDR) | $(BUILD)
@@ -90,12 +107,13 @@ $(BUILD)/test_path: ../tests/test_path.c $(VFS)/path.c $(VFS)/path.h | $(BUILD)
 
 VFS_SRC := $(VFS)/path.c $(VFS)/vfs.c $(VFS)/vfs_fat.c
 # a file as a byte source the caller owns: vfs over the synth core's fm_src
-SRC_SRC := $(VFS)/vfs_src.c $(FM)/fm_src.c
+SRC_SRC := $(VFS)/vfs_src.c $(FMPLAY)/fm_src.c
 $(BUILD)/test_vfs: ../tests/test_vfs.c $(VFS_SRC) $(SRC_SRC) $(wildcard $(VFS)/*.h) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o | $(BUILD)
 	$(CC) $(CFLAGS) -I$(VFS) -I$(DISK) -I$(FATFS) -o $@ ../tests/test_vfs.c $(VFS_SRC) $(SRC_SRC) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o
 
 # app/media.c (picking files by what was typed) over vfs + console
 APP     := ../fw/app
+OPLPORT := ../fw/core/oplport
 MEDIA_FLAGS := -DAPP_FS=1 -DAPP_DISK=0 -I$(APP) -I$(VFS) -I$(DISK) -I$(FATFS) $(CON_INC)
 
 $(BUILD)/test_media: ../tests/test_media.c $(APP)/media.c $(APP)/media.h $(VFS_SRC) $(CON_SRC) $(CON_HDR) $(DISK_SRC) $(BUILD)/fatfs_ff.o $(BUILD)/fatfs_unicode.o | $(BUILD)
@@ -122,9 +140,9 @@ $(BUILD)/test_player_ui: ../tests/test_player_ui.c $(APP)/player_ui.c $(APP)/app
 
 # app/opl_listen.c (the 'opl listen' register decoder) on its own: the
 # file is compiled into the test, with FreeRTOS's tick stubbed (tests/stubs)
-OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -DAPP_DEVICE=0 -I$(APP) -I../fw/core/stream -I../tests/stubs
+OPL_LISTEN_FLAGS := -DAPP_OPL_LISTEN=1 -DAPP_DEVICE=0 -I$(APP) -I$(OPLPORT) -I../fw/core/stream -I../tests/stubs
 
-$(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/opl_listen.h $(APP)/opl_link.c $(APP)/opl_link.h $(APP)/opl_sysex.c $(APP)/opl_sysex.h ../fw/core/stream/pkt7.c ../fw/core/stream/pkt7.h $(APP)/app.h ../tests/stubs/FreeRTOS.h ../tests/stubs/task.h | $(BUILD)
+$(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/opl_listen.h $(OPLPORT)/opl_link.c $(OPLPORT)/opl_link.h $(OPLPORT)/opl_sysex.c $(OPLPORT)/opl_sysex.h ../fw/core/stream/pkt7.c ../fw/core/stream/pkt7.h $(APP)/app.h ../tests/stubs/FreeRTOS.h ../tests/stubs/task.h | $(BUILD)
 	$(CC) $(CFLAGS) $(OPL_LISTEN_FLAGS) -o $@ ../tests/test_opl_listen.c
 
 # the '+++' detector in front of the listener (core/stream, portable: no stubs)
@@ -134,9 +152,66 @@ $(BUILD)/test_escdet: ../tests/test_escdet.c $(STR)/escdet.c $(STR)/escdet.h | $
 $(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
 
-test: $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui
+# ---- module isolation ------------------------------------------------------
+# Every directory under fw/core/ is meant to be dropped into an unrelated
+# project on its own, and no build above can see whether that is still true:
+# they all compile the whole of fw/core/fm* together with every -I in force, so
+# a stray #include or a call into another group costs nothing here. It cost
+# plenty once -- fm_evplay.c named the GM MIDI synth directly, so a DRO-only
+# build linked the entire MIDI layer behind it, about 11.8 KB that could never
+# run. Nothing but a gate keeps that from growing back.
+#
+# So each group gets a probe main in ../tests/modules, built with ONLY that
+# group's own include paths and ONLY the translation units of the groups it is
+# allowed to rest on. A stray #include then has no header to find (it fails to
+# compile) and a stray call has no definition to reach (it fails to link) --
+# which also makes an `nm` check for, say, fm_synth_* in the DRO probe
+# redundant: those objects are simply not in the link.
+#
+# These are LINK probes. They are built, not run: nothing in them asserts
+# anything about behaviour, and a PASS line below is not coverage of any kind.
+MODDIR  := ../tests/modules
+# -Wshadow as fw/Makefile builds the firmware; the probes stay warning-clean
+MOD_FLAGS := $(CFLAGS_NOINC) -Wshadow
+MOD_OPL  := $(FMOPL)/fm_tables.c $(FMOPL)/fm_op.c $(FMOPL)/fm_env.c $(FMOPL)/fm_opl.c
+MOD_PLAY := $(FMPLAY)/fm_src.c $(FMPLAY)/fm_evplay.c
+MOD_DRO  := $(FMDRO)/fm_dro.c
+# the GM layer as an event sink (no files), and the file player (no wire MIDI)
+MOD_GM   := $(FMMIDI)/fm_patches.c $(FMMIDI)/fm_synth.c $(FMMIDI)/fm_midi.c $(FMMIDI)/fm_bank.c
+MOD_SMF  := $(FMMIDI)/fm_patches.c $(FMMIDI)/fm_synth.c $(FMMIDI)/fm_evsynth.c $(FMMIDI)/fm_smf.c
+# oplport's two halves are each behind the feature that asks for them, and the
+# SysEx identity reply names the build it speaks for (as the firmware compiles
+# them, fw/Makefile): knobs, not couplings -- a port with both halves in is
+# what we want probed, and the probe is no device
+MOD_PORT := -DAPP_OPL_LISTEN=1 -DAPP_SYSEX=1 -DAPP_DEVICE=0 $(OPLPORT)/opl_link.c $(OPLPORT)/opl_sysex.c $(STR)/pkt7.c
+MOD_SRC  := $(wildcard $(MODDIR)/*.c)
+
+# one line per group, every group tried even after one fails (a single first
+# error would hide how far the coupling spread), non-zero if any did
+modules: $(MOD_SRC) | $(BUILD)
+	@fail=0; \
+	probe() { \
+		name=$$1; shift; \
+		if $(CC) $(MOD_FLAGS) "$$@" -o $(BUILD)/mod_$$name -lm >$(BUILD)/mod_$$name.log 2>&1; then \
+			echo "modules: PASS  $$name"; \
+		else \
+			echo "modules: FAIL  $$name"; \
+			echo "  $(CC) $(MOD_FLAGS) $$*"; \
+			sed 's/^/  /' $(BUILD)/mod_$$name.log; \
+			fail=1; \
+		fi; \
+	}; \
+	probe fmopl   -I$(FMOPL) $(MODDIR)/p_fmopl.c $(MOD_OPL); \
+	probe fmdro   -I$(FMOPL) -I$(FMPLAY) -I$(FMDRO) $(MODDIR)/p_fmdro.c $(MOD_OPL) $(MOD_PLAY) $(MOD_DRO); \
+	probe fmmidi  -I$(FMOPL) -I$(FMMIDI) $(MODDIR)/p_fmmidi.c $(MOD_OPL) $(MOD_GM); \
+	probe fmsmf   -I$(FMOPL) -I$(FMPLAY) -I$(FMMIDI) $(MODDIR)/p_fmsmf.c $(MOD_OPL) $(MOD_PLAY) $(MOD_SMF); \
+	probe oplport -I$(STR) -I$(OPLPORT) $(MODDIR)/p_oplport.c $(MOD_PORT); \
+	exit $$fail
+
+test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
+	./$(BUILD)/test_synth_opl2
 	./$(BUILD)/test_filestore
 	./$(BUILD)/test_disk
 	./$(BUILD)/test_disk3

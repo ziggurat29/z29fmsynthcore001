@@ -8,7 +8,7 @@ rem (verified by SHA-256 on DRO and MIDI renders).
 rem
 rem   build-win.bat                 build all four -> build\win\*.exe
 rem   build-win.bat dro_render      build only the named tool(s)
-rem   set FM_OPL3=0 & build-win.bat    OPL2-only core (what the BluePill gets),
+rem   set FM_OPL3=0 & build-win.bat    OPL2-only core (a development clamp only),
 rem                                   into build\win\opl2only\ instead
 rem FM_OPL3 defaults to 1, like host/Makefile.
 setlocal
@@ -42,7 +42,7 @@ set "OUT=build\win"
 if "%FM_OPL3%"=="0" set "OUT=build\win\opl2only"
 if not exist "%OUT%" mkdir "%OUT%"
 
-set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /I..\fw\core\fmsynth"
+set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /I..\fw\core\fmopl /I..\fw\core\fmplay /I..\fw\core\fmdro /I..\fw\core\fmmidi"
 
 for %%T in (%TOOLS%) do call :build %%T || exit /b 1
 
@@ -59,7 +59,7 @@ exit /b 1
 
 :build
 echo build-win: %~1
-cl %CFLAGS% /Fo%OUT%\ /Fe%OUT%\%~1.exe %~1.c ..\fw\core\fmsynth\*.c
+cl %CFLAGS% /Fo%OUT%\ /Fe%OUT%\%~1.exe %~1.c ..\fw\core\fmopl\*.c ..\fw\core\fmplay\*.c ..\fw\core\fmdro\*.c ..\fw\core\fmmidi\*.c
 if errorlevel 1 goto build_fail
 exit /b 0
 :build_fail

@@ -175,7 +175,7 @@ def test_put_patch_is_the_inverse():
 
 def test_perc_rhythm_mirrors_fm_synth_c():
     """our note -> rhythm drum table must stay the firmware's s_perc_map"""
-    src = (ROOT / "fw" / "core" / "fmsynth" / "fm_synth.c").read_text(encoding="utf-8")
+    src = (ROOT / "fw" / "core" / "fmmidi" / "fm_synth.c").read_text(encoding="utf-8")
     body = src.split("s_perc_map[FM_PERC_COUNT] = {", 1)[1].split("};", 1)[0]
     names = re.findall(r"\{\s*(FM_DRUM_\w+|NO_DRUM)\s*,", body)
     want = {"FM_DRUM_BD": wopl.RM_BASS_DRUM, "FM_DRUM_SD": wopl.RM_SNARE,

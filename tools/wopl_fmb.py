@@ -1,5 +1,5 @@
 """WOPL banks (OPL3BankEditor / libADLMIDI) and our own .fmb banks (FMBK,
-fw/core/fmsynth/fm_bank.h), both ways, plus a lint of what the board will
+fw/core/fmmidi/fm_bank.h), both ways, plus a lint of what the board will
 honour.
 
     python tools/wopl_fmb.py to-fmb IN.wopl OUT.fmb [--chip=opl2|opl3]
@@ -46,7 +46,7 @@ to-wopl goes the other way: a 1-melodic-bank, 1-percussion-bank WOPL v3 file,
 programs and drum notes the .fmb leaves out marked blank. In rhythm mode (the
 .fmb's melodic-drums flag clear) each percussion instrument is marked with the
 rhythm drum its GM note plays, by the same note-to-drum table the firmware
-uses (s_perc_map in fw/core/fmsynth/fm_synth.c, mirrored below).
+uses (s_perc_map in fw/core/fmmidi/fm_synth.c, mirrored below).
 
 check is a census: the shapes and the features a bank uses, as 'key: value'
 lines, then the warnings for what the board will not honour.
@@ -72,7 +72,7 @@ from fmb import (build_fmb, needs_opl3, parse_fmb,		# noqa: E402,F401
                  FM_P_FBCNT, F_MELODIC_DRUMS, PAN_BITS, PATCH_BYTES, PERC_COUNT, PERC_FIRST)
 
 # GM percussion notes 35..81 -> the WOPL rhythm-mode drum type, mirroring
-# s_perc_map in fw/core/fmsynth/fm_synth.c one for one (its FM_DRUM_BD / SD /
+# s_perc_map in fw/core/fmmidi/fm_synth.c one for one (its FM_DRUM_BD / SD /
 # TOM / TC / HH are WOPL's RM_BASS_DRUM / SNARE / TOM_TOM / CYMBAL / HI_HAT,
 # the same order as the chip's 0xBD bits; its NO_DRUM is RM_NONE). The tom
 # pitches the C table carries are the .fmb entry's fixed note instead.

@@ -1,4 +1,4 @@
-"""Our own .fmb instrument banks (FMBK, fw/core/fmsynth/fm_bank.h) as bytes:
+"""Our own .fmb instrument banks (FMBK, fw/core/fmmidi/fm_bank.h) as bytes:
 the constants the firmware headers fix, the one reader and the one writer.
 
     import fmb
@@ -49,7 +49,7 @@ def song_paths(song):
     """The two banks a song asks for, in the order the board tries them: its
     own beside it, then its folder's default.
 
-    The rule is fm_bank_song_path's (fw/core/fmsynth/fm_bank.c), so that this
+    The rule is fm_bank_song_path's (fw/core/fmmidi/fm_bank.c), so that this
     agrees with the board's own player (fw/app/midi_cmds.c) and with
     host/mid_render's --bank auto: only a .mid extension gives way, and any
     other name keeps all of itself and just gains the suffix, so 'Song.midi'

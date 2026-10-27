@@ -13,17 +13,17 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "fm_synth.h"
+#include "fm_opl.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 enum {
-	FM_EV_MIDI,	/* a = status, b, c = data (fm_synth_midi) */
+	FM_EV_MIDI,	/* a = status, b, c = data (sink->midi) */
 	FM_EV_OPL,	/* a = register, b = value, c = register bank (fm_opl_write) */
-	FM_EV_RESET,	/* fm_synth_reset (GM System On / GS Reset) */
-	FM_EV_ALL_OFF,	/* fm_synth_all_off (a loop jump) */
+	FM_EV_RESET,	/* sink->reset (GM System On / GS Reset) */
+	FM_EV_ALL_OFF,	/* sink->all_off (a loop jump) */
 	FM_EV_END,	/* end of the song (after its wait) */
 };
 
@@ -34,6 +34,29 @@ typedef struct {
 
 /* next event into *ev; false: none ready now */
 typedef bool (*fm_ev_pop_t)(void *ctx, fm_ev_t *ev);
+
+/* Where the events that are not raw register writes go. The player knows the
+ * OPL chip and nothing else: a General MIDI event means nothing to it, so the
+ * caller hands it whatever does understand one -- normally the MIDI synth,
+ * wrapped by fm_evsynth.h. That indirection is the point: a consumer that
+ * wants only the register-capture player (fm_dro.h) can leave the whole GM
+ * layer out of its link, because the player no longer names it. No sink (a
+ * NULL pointer) means those events are simply ignored, which is exactly right
+ * for a DRO capture -- it has none, only FM_EV_OPL writes.
+ *
+ * ctx is handed back to each callback. A callback left NULL is not called,
+ * with one deliberate exception: render NULL means fm_opl_render, the chip
+ * alone, which is what a capture wants and what a sink with no audio path of
+ * its own can leave to the player. A sink that does render must render the
+ * same chip the player was given, or the two will disagree about the mix.
+ */
+typedef struct {
+	void *ctx;
+	void (*midi)(void *ctx, uint8_t status, uint8_t d1, uint8_t d2);
+	void (*reset)(void *ctx);
+	void (*all_off)(void *ctx);
+	void (*render)(void *ctx, int16_t *out, unsigned n);
+} fm_ev_sink_t;
 
 typedef struct {
 	fm_ev_t ev;		/* the next event (have) */
@@ -47,11 +70,11 @@ typedef struct {
 void fm_evplay_init(fm_evplay_t *p);
 
 /* Apply due events and render n frames (mono, or stereo
- * pairs: fm_opl_stereo): with the MIDI synth s, or (s NULL) the OPL chip o
- * alone, which takes only FM_EV_OPL. After the end it keeps rendering
- * (release tails). */
-void fm_evplay_render(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
-		int16_t *out, unsigned n);
+ * pairs: fm_opl_stereo) on the OPL chip o, which is never NULL. Events other
+ * than FM_EV_OPL go to sink; without one (sink NULL) the chip plays alone and
+ * takes only FM_EV_OPL. After the end it keeps rendering (release tails). */
+void fm_evplay_render(fm_evplay_t *p, fm_opl_t *o, const fm_ev_sink_t *sink,
+		fm_ev_pop_t pop, void *ctx, int16_t *out, unsigned n);
 
 /* Seek forward without sound: apply events (as fm_evplay_render would) and
  * count their waits, rendering nothing, until frame 'to' (p->frames) or the
@@ -64,8 +87,8 @@ void fm_evplay_render(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t po
  * its attack when rendering resumes -- as if struck there. On landing,
  * release tails are cut (fm_opl_cut_released): a note released in the skip
  * (one with an instant attack is at full level by then) leaves no tail. */
-bool fm_evplay_skip(fm_evplay_t *p, fm_synth_t *s, fm_opl_t *o, fm_ev_pop_t pop, void *ctx,
-		uint32_t to, unsigned max);
+bool fm_evplay_skip(fm_evplay_t *p, fm_opl_t *o, const fm_ev_sink_t *sink,
+		fm_ev_pop_t pop, void *ctx, uint32_t to, unsigned max);
 
 #ifdef __cplusplus
 }

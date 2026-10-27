@@ -123,5 +123,5 @@ bool fm_dro_pop(void *ctx, fm_ev_t *ev)
 
 void fm_dro_render(fm_dro_t *d, fm_opl_t *o, int16_t *out, unsigned n)
 {
-	fm_evplay_render(&d->play, NULL, o, fm_dro_pop, d, out, n);
+	fm_evplay_render(&d->play, o, NULL, fm_dro_pop, d, out, n);
 }

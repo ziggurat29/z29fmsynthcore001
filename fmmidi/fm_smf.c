@@ -1,6 +1,7 @@
 /* Standard MIDI File player -- see fm_smf.h */
 #include <string.h>
 #include "fm_smf.h"
+#include "fm_evsynth.h"	/* the GM sink the player applies our events through */
 
 #define DEFAULT_TEMPO 500000u	/* us per quarter note (120 bpm) */
 #define FRAME_DEN 256000000u	/* us * fs_q8 per frame */
@@ -394,7 +395,9 @@ void fm_smf_rewind(fm_smf_t *m)
 
 void fm_smf_render(fm_smf_t *m, fm_synth_t *s, int16_t *out, unsigned n)
 {
-	fm_evplay_render(&m->play, s, NULL, fm_smf_pop, m, out, n);
+	fm_ev_sink_t sink = fm_evsynth_sink(s);
+
+	fm_evplay_render(&m->play, &s->opl, &sink, fm_smf_pop, m, out, n);
 	m->notes = m->play.notes;
 }
 

@@ -1,7 +1,7 @@
 """Our OPL port's protocol, host side: frames, packets, and a client for them.
 
 The one Python implementation of the wire format (fw/app/opl_listen.h,
-fw/app/opl_link.h); dro_serial.py and console_test.py use it rather than
+fw/core/oplport/opl_link.h); dro_serial.py and console_test.py use it rather than
 keeping encoders of their own.
 
 Two things travel on the port, told apart by their first byte (bit 7 set
@@ -25,7 +25,7 @@ The bank lives in RAM: power off and the board is back to its built-in
 patches.
 
 The same packets go as MIDI SysEx on the board's USB-MIDI port, for a
-sender that has only MIDI (fw/app/opl_sysex.h): F0 7D 46 4D, the packet's
+sender that has only MIDI (fw/core/oplport/opl_sysex.h): F0 7D 46 4D, the packet's
 symbols without its header, F7. 7D is MIDI's non-commercial ID; "FM" says the
 message is ours. Replies come back the same way on the MIDI input, so the
 board's MIDI must be two-way. --midi picks that instead of a serial port.
@@ -43,7 +43,7 @@ CMD_PARK = 0x1880		# trigger: give the port back to its console, still armed
 CMD_END = 0x1C00		# past the page: packet headers
 PKT_B0 = 0xF0
 
-# ---- packets (fw/app/opl_link.h) ----
+# ---- packets (fw/core/oplport/opl_link.h) ----
 MAX_SYMS = 1023
 IDENTIFY, STATUS, DIAG, BEGIN, DATA, END, ABORT = 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13
 REPLY = 0x80
@@ -255,7 +255,7 @@ class Link:
         return None
 
 
-# ---- the same packets as SysEx (fw/app/opl_sysex.h) ----
+# ---- the same packets as SysEx (fw/core/oplport/opl_sysex.h) ----
 SYSEX_ID = bytes((0x7D, 0x46, 0x4D))
 
 

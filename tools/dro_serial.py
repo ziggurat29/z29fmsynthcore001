@@ -25,7 +25,7 @@ the second register bank.
 --reset, --silence, --stereo and --volume send the firmware's own command
 frames (the command page, fw/app/opl_listen.h), one frame each, before the
 capture. --identify, --status and --diag are questions, so they are packets
-(fw/app/opl_link.h, tools/board_proto.py), and their answers are the only thing an
+(fw/core/oplport/opl_link.h, tools/board_proto.py), and their answers are the only thing an
 armed port ever says -- --identify being the way to ask "is there anything
 there, and what can it do?" before sending it a thing. All of it is part of
 the port's protocol rather than of any chip, so nothing but our tools and the
@@ -88,7 +88,7 @@ def enc_framed(reg, val):
     return bytes(((reg >> 6) | 0x80, ((reg & 0x3F) << 1) | (val >> 7), val & 0x7F))
 
 
-# The command page and packets (fw/app/opl_listen.h, opl_link.h) live in
+# The command page and packets (fw/app/opl_listen.h, fw/core/oplport/opl_link.h) live in
 # board_proto.py, the one implementation of our protocol: commands are ADDRESSES in
 # the 13-bit space the framed form already carries (write-only), and the two
 # questions -- identify, status -- are packets, which is what the port answers.
