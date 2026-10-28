@@ -18,7 +18,7 @@ for the chip and -- for the file player only -- on `fmplay`.
 | `fm_midi.[ch]` | MIDI byte-stream parser: running status, realtime bytes anywhere, SysEx (a GM System On resets the synth), and USB-MIDI 1.0 event packets |
 | `fm_smf.[ch]` | Standard MIDI File player: formats 0, 1 and 2, tempo changes, PPQ and SMPTE division, optional looping (CC111 / EMIDI CC116-117) |
 | `fm_bank.[ch]` | the `"FMBK"` bank file format: whole-image load, incremental load for a bank arriving in pieces, and the "which bank does this song want" path rule |
-| `fm_patch.h` | the 11-byte OPL 2-operator patch in SBI register order, and `fm_instr_t`'s declaration |
+| `fm_patch.h` | the 11-byte OPL 2-operator patch in SBI register order (`fm_patch_t`), and the built-in patch table's declaration (`fm_instr_t` itself is in `fm_synth.h`) |
 | `fm_patches.c` | 10 built-in test patches, hand-made for this project (no third-party data) |
 | `fm_evsynth.[ch]` | the synth packaged as an `fm_ev_sink_t` for `fmplay`'s player: the one place in the tree where the player and the synth meet |
 
@@ -47,9 +47,9 @@ side of the boundary is what keeps it removed.
 
 ## Depends on exactly this
 
-- `<stdint.h>`, `<stdbool.h>`, `<string.h>` (`memset`, `memcpy`, `strlen`,
-  `strrchr` -- `fm_bank_song_path()` works on paths). No `stdio`, no `malloc`,
-  no floating point.
+- `<stdint.h>`, `<stdbool.h>`, `<string.h>` (`memset`, `memcpy`, `memcmp`, and
+  `strlen` in `fm_bank_song_path()`, which works on paths). No `stdio`, no
+  `malloc`, no floating point.
 - `fmopl`, for every file in the group.
 - `fmplay`, for **two files only**: `fm_smf.c` (byte sources and the event
   player) and `fm_evsynth.c` (the sink type). Measured: with only

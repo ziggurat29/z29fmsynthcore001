@@ -79,7 +79,7 @@ format.
 
 A working port is this group plus a policy, and the policy is the consumer's.
 `fw/app/opl_listen.[ch]` is ours, and it is where everything unportable stayed:
-arming and disarming the session, the 4 KB capture, the 512-entry ring that
+arming and disarming the session, the 4 KiB capture, the 512-entry ring that
 crosses the writes to the synth task, the 250 ms frame guard's clock, the
 `--silent` and OPL2-only session switches, parking and resuming so the one USB
 console can be a command line again, and FreeRTOS. Read it as the reference
@@ -110,7 +110,7 @@ and `-c fw/core/oplport/*.c` with no `-D` at all gives it a whole working port.
 | macro | default | read by | effect |
 | --- | --- | --- | --- |
 | `OPLPORT_WIRE` | 1 | `opl_wire.c` | 0 compiles the file to nothing |
-| `OPLPORT_LINK` | 1 | `opl_link.c` | 0 compiles the file to nothing (and the wire then drops packet bodies without reaching for it) |
+| `OPLPORT_LINK` | 1 | `opl_link.c`, `opl_wire.c` | 0 compiles the file to nothing (and the wire then drops packet bodies without reaching for it) |
 | `OPLPORT_SYSEX` | 1 | `opl_sysex.c` | 0 compiles the file to nothing |
 | `OPLPORT_DEVICE` | 0 | `opl_sysex.c` | the Identity Reply's member code: 1 a device build, 0 a full one |
 | `OPLPORT_CHIP` | 3 | `opl_sysex.c` | the Identity Reply's chip byte: 3 an OPL3, 2 an OPL2 |

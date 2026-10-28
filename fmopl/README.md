@@ -83,7 +83,7 @@ whether a channel is still audible, `fm_opl_silence()` and
 frequency into a block and F-number.
 
 Reference integration: `host/render_wav.c` (a single operator through
-`fm_op.h`, about 40 lines, the shortest thing in the tree that makes a WAV).
+`fm_op.h`, about 50 lines, the shortest thing in the tree that makes a WAV).
 For the whole chip under a player, read `host/dro_render.c`.
 
 ## Measured code size
@@ -102,7 +102,7 @@ here). These are indicative of relative weight, not ARM truth; there is no
 | total | 18514 | 7970 |
 
 `fm_tables.c` is almost entirely table: 1024 bytes of `const` arrays, the same
-on any target. The OPL3 build of `fm_opl.c` costs roughly 10 KB over OPL2,
+on any target. The OPL3 build of `fm_opl.c` costs roughly 10 KiB over OPL2,
 which is why `FM_OPL3` is a gate and not simply always on.
 
 RAM is one `fm_opl_t` per chip. On the host that is 4328 bytes with OPL3 and

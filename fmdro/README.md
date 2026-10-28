@@ -20,7 +20,7 @@ to do.
 
 ## Depends on exactly this
 
-- `<stdint.h>`, `<stdbool.h>`, `<string.h>` (`memset`).
+- `<stdint.h>`, `<stdbool.h>`, `<string.h>` (`memset`, `memcmp`).
 - `fmplay` -- `fm_src_t` / `fm_win_t` to read the file, and `fm_evplay` for the
   timing and the render loop.
 - `fmopl`, for the chip the events land on.

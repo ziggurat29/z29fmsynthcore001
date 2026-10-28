@@ -148,7 +148,7 @@ gcc -Os -I fw/core/fmplay -I fw/core/fmopl -c fw/core/fmplay/*.c
 ```
 
 This group has **no link probe of its own** in `tests/modules/`, and that is
-deliberate rather than an oversight: three of the five probes link it, so a
+deliberate rather than an oversight: two of the six probes link it, so a
 dependency it grew would show up in `p_fmdro.c` (which links `fmopl` + `fmplay`
 + `fm_dro.c` and nothing else) and in `p_fmsmf.c`. In particular, if the sink
 indirection above were ever short-circuited back to calling `fm_synth_*`,
