@@ -96,6 +96,23 @@ enum {	/* reply codes */
 
 enum {	/* transfer kinds */
 	OPL_LINK_KIND_BANK = 1,	/* an FMBK image (fm_bank.h), used once it is complete */
+
+	/* 1-127 are this protocol's, named here; 128-255 belong to whichever
+	 * application is carrying the protocol, to number as it pleases. The
+	 * split matters more here than it does for request types, because the
+	 * two degrade differently: an unknown TYPE always draws E_TYPE, but an
+	 * unknown KIND draws E_KIND only when no sink claims it. Two projects
+	 * numbering different payloads alike would therefore NOT be refused --
+	 * the bytes would reach a sink that goes on to parse them as something
+	 * else. A host tool tells the dialects apart by identify's 'app=' key
+	 * before it sends anything from the application range.
+	 *
+	 * Nothing in opl_link.c needs to know where the line is: it routes by
+	 * looking kinds up in the sink table its owner supplies, so an
+	 * application kind is served by registering a sink for it and the core
+	 * stays ignorant of the payload. This constant is the reservation, not
+	 * a mechanism. */
+	OPL_LINK_KIND_APP = 128,	/* first application-defined kind */
 };
 
 /* Where one kind of transfer goes. begin returns OPL_LINK_OK or a code

@@ -36,13 +36,15 @@ DISK    := ../fw/core/disk
 FATFS   := ../fw/third_party/fatfs
 DISK_SRC := $(wildcard $(DISK)/*.c)
 VFS     := ../fw/core/vfs
+LED     := ../fw/core/led
+LED_SRC := $(LED)/led.c $(LED)/led_cadences.c
 # third-party FatFs: no -Werror
 FATFS_FLAGS := -std=c11 -O2 -I$(DISK) -I$(FATFS)
 # console with the RAM-costly features compiled out (history, TAB completion)
 CON_MIN := -DCONSOLE_CFG_HISTORY_BYTES=0 -DCONSOLE_CFG_TAB_COMPLETE=0
 
 .PHONY: all test modules modsize wav waves patches midi mid dro demo clean
-all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/console_demo
+all: $(BUILD)/render_wav $(BUILD)/render_patches $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/dro_render $(BUILD)/mid_render $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_led $(BUILD)/test_lamp $(BUILD)/console_demo
 
 $(BUILD):
 	mkdir -p $@
@@ -152,6 +154,21 @@ $(BUILD)/test_opl_listen: ../tests/test_opl_listen.c $(APP)/opl_listen.c $(APP)/
 $(BUILD)/test_escdet: ../tests/test_escdet.c $(STR)/escdet.c $(STR)/escdet.h | $(BUILD)
 	$(CC) $(CFLAGS) -I$(STR) -o $@ ../tests/test_escdet.c $(STR)/escdet.c
 
+# the status lamp's cadence engine and its generated cadences (core/led,
+# portable: no stubs, and only its own -I -- the group rests on nothing)
+$(BUILD)/test_led: ../tests/test_led.c $(LED_SRC) $(wildcard $(LED)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) -I$(LED) -o $@ ../tests/test_led.c $(LED_SRC)
+
+# the lamp's policy over that engine (app/lamp.c): the peak scan, the log
+# mapping and the envelope, read back off the engine a tick at a time. Also
+# stubless -- lamp.c is handed the block and the rate it plays at and includes
+# nothing of the board, which is the whole reason it can be tested here.
+# fw/include is for AUDIO_BLOCK_FRAMES, the block size both writers agree on.
+LAMP_FLAGS := -I$(APP) -I$(LED) -I../fw/include
+
+$(BUILD)/test_lamp: ../tests/test_lamp.c $(APP)/lamp.c $(APP)/lamp.h $(LED_SRC) $(wildcard $(LED)/*.h) | $(BUILD)
+	$(CC) $(CFLAGS) $(LAMP_FLAGS) -o $@ ../tests/test_lamp.c $(APP)/lamp.c $(LED_SRC)
+
 $(BUILD)/console_demo: console_demo.c $(CON_SRC) $(CON_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(CON_INC) -o $@ console_demo.c $(CON_SRC)
 
@@ -190,6 +207,12 @@ MOD_SMF  := $(FMMIDI)/fm_patches.c $(FMMIDI)/fm_synth.c $(FMMIDI)/fm_evsynth.c $
 # that ever became the only way to get a usable default, this line would have
 # to grow a -D again and the gate would say so.
 MOD_PORT := $(OPLPORT)/opl_wire.c $(OPLPORT)/opl_link.c $(OPLPORT)/opl_sysex.c $(STR)/pkt7.c
+# core/led rests on nothing at all -- <stdint.h> and its own two headers -- so
+# its probe takes one -I and links the group alone. That is the claim worth a
+# gate: the engine is ticked from a PWM interrupt on one board and from a task
+# on another, and it manages not to know which only because nothing board-,
+# RTOS- or HAL-shaped has ever been reachable from it.
+MOD_LED  := $(LED_SRC)
 MOD_SRC  := $(wildcard $(MODDIR)/*.c)
 
 # one line per group, every group tried even after one fails (a single first
@@ -212,6 +235,7 @@ modules: $(MOD_SRC) | $(BUILD)
 	probe fmmidi  -I$(FMOPL) -I$(FMMIDI) $(MODDIR)/p_fmmidi.c $(MOD_OPL) $(MOD_GM); \
 	probe fmsmf   -I$(FMOPL) -I$(FMPLAY) -I$(FMMIDI) $(MODDIR)/p_fmsmf.c $(MOD_OPL) $(MOD_PLAY) $(MOD_SMF); \
 	probe oplport -I$(STR) -I$(OPLPORT) $(MODDIR)/p_oplport.c $(MOD_PORT); \
+	probe led     -I$(LED) $(MODDIR)/p_led.c $(MOD_LED); \
 	exit $$fail
 
 # ---- per-module code size -------------------------------------------------
@@ -252,6 +276,7 @@ MODSIZE_FMPLAY  := $(wildcard $(FMPLAY)/*.c)
 MODSIZE_FMDRO   := $(wildcard $(FMDRO)/*.c)
 MODSIZE_FMMIDI  := $(wildcard $(FMMIDI)/*.c)
 MODSIZE_OPLPORT := $(wildcard $(OPLPORT)/*.c)
+MODSIZE_LED     := $(wildcard $(LED)/*.c)
 MODSIZE_STREAM  := $(STR)/pkt7.c
 
 # one line per translation unit, a TOTAL line per group, a grand total last
@@ -279,11 +304,12 @@ modsize: | $(BUILD)
 	group fmdro   "$(MODSIZE_FM_INC)" $(MODSIZE_FMDRO); \
 	group fmmidi  "$(MODSIZE_FM_INC)" $(MODSIZE_FMMIDI); \
 	group oplport "$(MODSIZE_PORT_INC)" $(MODSIZE_OPLPORT); \
+	group led     "-I$(LED)" $(MODSIZE_LED); \
 	group stream  "$(MODSIZE_PORT_INC)" $(MODSIZE_STREAM); \
 	awk 'function L(a,b,c,d,e){printf "modsize: %-8s %-21s text=%-6d data=%-5d bss=%d\n",a,b,c,d,e} $$1!=G{if(G!="")L(G,"TOTAL",gt,gd,gb);G=$$1;gt=gd=gb=0} {n=$$2;sub(/^\.\.\/fw\/core\//,"",n);L($$1,n,$$3,$$4,$$5);gt+=$$3;gd+=$$4;gb+=$$5;at+=$$3;ad+=$$4;ab+=$$5} END{if(G!="")L(G,"TOTAL",gt,gd,gb);L("all","GRAND TOTAL",at,ad,ab)}' $(MODSIZE_DIR)/sizes.txt; \
 	exit $$fail
 
-test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2
+test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_led $(BUILD)/test_lamp $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
 	./$(BUILD)/test_synth_opl2
@@ -298,6 +324,8 @@ test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_fmop $
 	./$(BUILD)/test_player_ui
 	./$(BUILD)/test_opl_listen
 	./$(BUILD)/test_escdet
+	./$(BUILD)/test_led
+	./$(BUILD)/test_lamp
 	./$(BUILD)/test_console
 	./$(BUILD)/test_console_min
 	./$(BUILD)/test_console_nopath
