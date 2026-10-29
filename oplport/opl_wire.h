@@ -75,7 +75,9 @@ static inline bool opl_proto_has_cmds(opl_proto_t p)
  *	0x000-0x1FF	the chip: bank 0 and bank 1, as fm_opl_write takes it
  *	0x200-0x3FF	reserved -- a second chip's two banks (a real Duo's)
  *	0x400-0x17FF	reserved, unused
- *	0x1800-0x1BFF	ours: the command page (write-only, like the chip)
+ *	0x1800-0x19FF	ours: the command page (write-only, like the chip)
+ *	0x1A00-0x1BFF	the application's half of that page: reserved for
+ *			whoever integrates this group, never defined here
  *	0x1C00-0x1FFF	ours: packet headers -- the low 10 address bits are a
  *			length, and that many 7-bit symbols follow (opl_link.h)
  *
@@ -115,8 +117,35 @@ static inline bool opl_proto_has_cmds(opl_proto_t p)
  * of our protocol. The decoder below hands a command on like any other write;
  * only its address tells it apart. */
 #define OPL_CMD_PAGE	0x1800u		/* first address that is ours, not a chip's */
+#define OPL_CMD_APP	0x1A00u		/* ...and from here the application's, not ours */
 #define OPL_CMD_END	0x1C00u		/* past the page: packet headers from here */
 #define OPL_PKT_B0	0xF0u		/* ...so a first byte this or above starts a packet */
+
+/* The page has two halves, and the line between them is a promise to whoever
+ * drops this group into another project.
+ *
+ *	0x1800-0x19FF	PROTOCOL-DEFINED: the things the chip should have had and
+ *			did not -- reset, silence, a master volume -- so that any
+ *			implementation of this protocol can be asked for them and
+ *			a host tool can count on the answer. Defined here, and
+ *			only here.
+ *	0x1A00-0x1BFF	APPLICATION-DEFINED: the integrator's, for what is
+ *			specific to one board or one product -- a status lamp's
+ *			cadence, which output part a board has fitted -- none of
+ *			which belongs in a reusable OPL port. This group never
+ *			defines, reads or reserves an address in it.
+ *
+ * Which half an idea belongs in is settled by "would another board, built for
+ * another purpose, want this in these same words?", not by how useful it is.
+ * Both halves are dispatched by the port's owner (fw/app/opl_apply.c here),
+ * which is the only place that can answer for the second; an address nobody
+ * implements is ignored and counted like any other unknown, so a sender that
+ * reaches for an application register costs nothing where there is none.
+ *
+ * The same line runs through the other namespaces this protocol numbers:
+ * transfer kinds keep 128-255 for the application (OPL_LINK_KIND_APP,
+ * opl_link.h). Request types are NOT split yet, and an application cannot add
+ * one until opl_link.c grows a hook to dispatch what it does not know. */
 
 /* What the page holds so far. A trigger acts on arrival and its value byte
  * carries nothing; a setting takes one. By convention triggers live at 0x180x

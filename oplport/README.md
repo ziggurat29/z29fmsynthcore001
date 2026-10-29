@@ -49,6 +49,28 @@ the sink a byte at a time as it is unpacked, so nothing buffers a whole packet:
 the sequence catches a lost packet, the declared length catches a transfer cut
 short, the CRC catches anything else.
 
+Both numbers a packet carries are split the way the command page is, and for
+the same reason. A transfer kind `1`-`127` is this protocol's, named in
+`opl_link.h`; **`128`-`255` (`OPL_LINK_KIND_APP`) belong to whichever
+application is carrying the protocol**, to number as it pleases. Nothing in
+`opl_link.c` needs to know where that line falls -- it routes by looking a kind
+up in the sink table its owner supplies, so an application payload is served by
+registering a sink for it and the core never learns what is inside. The
+constant is the reservation, not a mechanism.
+
+Kinds need that discipline more than request types do, because the two degrade
+differently: an unknown type always draws `E_TYPE`, but an unknown kind draws
+`E_KIND` only when no sink claims it -- so two projects that numbered different
+payloads alike would **not** be refused, and the bytes would reach a sink that
+went on to parse them as something else. A host tool is expected to read
+identify's `app=` key before it sends anything from the application range.
+
+Request types are **not** split: `1`-`127`, `0x80` the reply flag, all
+dispatched inside `opl_link.c`, with no hook for one it does not recognise. So
+an application capability can be a command-page register at `0x1A00`+ or a
+transfer kind at `128`+ today, but not a request type of its own -- worth
+knowing before designing one that wants an answer.
+
 `opl_sysex` is the same body, the same `pkt7` packing and the same decoder,
 wrapped as `F0 7D 46 4D <symbols> F7` with no length (the `F7` ends it).
 
@@ -64,8 +86,18 @@ has it in full; in outline:
   ours (framed, command page, packets), opl3duoboard (the same frames, strictly
   nothing else), opl2board;
 - the address space: the chip's own `0x000`-`0x1FF`, `0x200`-`0x3FF` reserved
-  for a real OPL3 Duo's second chip, `0x400`-`0x17FF` reserved and unused, our
-  command page at `0x1800`-`0x1BFF`, and the packet headers above from `0x1C00`.
+  for a real OPL3 Duo's second chip, `0x400`-`0x17FF` reserved and unused, the
+  command page at `0x1800`-`0x1BFF`, and the packet headers above from `0x1C00`;
+- the command page itself in two halves: `0x1800`-`0x19FF` is
+  protocol-defined -- the things the chip should have had and did not, such as
+  reset, silence and a master volume, which any implementation of this protocol
+  can be asked for -- while `0x1A00`-`0x1BFF` (`OPL_CMD_APP`) is reserved for
+  the application: whatever belongs to one board or one product rather than to
+  an OPL port, a status lamp's cadence being the example that prompted the
+  split. This group defines nothing there and never will; the integrator does,
+  and the owner of the port dispatches both halves. An address nobody
+  implements is ignored and counted either way, so a sender that reaches for an
+  application register costs nothing where the firmware has none.
 
 `opl_wire.c` is the decoder for all three. It has no clock, no file-scope
 state, no buffer and nowhere to put what it decodes: bytes in as they arrive,
