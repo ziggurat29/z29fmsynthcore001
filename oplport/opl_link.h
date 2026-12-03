@@ -54,6 +54,10 @@
 #include <stdint.h>
 #include "pkt7.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* OPLPORT_LINK=0 compiles opl_link.c to nothing, for a build with no OPL port
  * at all; the declarations stay, as opl_wire.h's do. The switch is this
  * group's own on purpose -- the firmware drives it from its APP_OPL_LISTEN
@@ -196,4 +200,8 @@ void opl_link_zero(opl_link_t *l);
  * 2 + pkt7_packed_len(n)); returns its length, 0 if the body is too long. */
 size_t opl_link_encode(const uint8_t *body, size_t n, uint8_t *out);
 
+#ifdef __cplusplus
+}
 #endif
+
+#endif /* OPL_LINK_H */

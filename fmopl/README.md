@@ -44,7 +44,7 @@ overridable from the build:
 
 | macro | default | effect |
 | --- | --- | --- |
-| `FM_OPL3` | 0 | second register bank (`0x100`-`0x1FF`), 18 channels, waveforms 4-7, 4-operator pairs, panning, stereo output. `0` is bit-for-bit the OPL2-only core |
+| `FM_OPL3` | 1 | second register bank (`0x100`-`0x1FF`), 18 channels, waveforms 4-7, 4-operator pairs, panning, stereo output. `0` is bit-for-bit the OPL2-only core |
 | `FM_DC_BLOCK` | 1 | compile in the output DC blocker (still off at run time until `fm_opl_dc_block()` switches it on). `0` leaves it out of the image |
 | `FM_OPT_REGS` | 1 | the per-sample loop's low-register-pressure table layout. Bit-identical output; about -6% cycles measured on the F103, no flash cost |
 | `FM_OPT_LIN` | 1 | linear amplitude path (linear sine times an interpolated gain) in place of the log-domain add and exp lookup. **Not** bit-identical -- the rounding differs -- but about -7% cycles on the F103. Requires `FM_OPT_REGS=1` |

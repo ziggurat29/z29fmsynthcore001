@@ -24,6 +24,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* OPLPORT_WIRE=0 compiles opl_wire.c to nothing, for a build with no OPL port
  * at all. The declarations below stay visible whatever it is, as opl_link.h's
  * do: a header costs nothing, and a caller gated on its own switch reads
@@ -269,4 +273,8 @@ uint32_t opl_wire_stale(const opl_wire_t *w);
  * fresh baseline mid-session (opl_wire_init keeps them, deliberately). */
 void opl_wire_zero(opl_wire_t *w);
 
+#ifdef __cplusplus
+}
 #endif
+
+#endif /* OPL_WIRE_H */

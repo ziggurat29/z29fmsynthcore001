@@ -29,9 +29,12 @@ extern "C" {
 
 /* OPL3 (YMF262) support is build-gated: it doubles the channels and the
  * register file, which a board short of flash may not have room for.
- * FM_OPL3=0 is bit-for-bit the old OPL2 core. */
+ * FM_OPL3=0 is bit-for-bit the old OPL2 core. The default is the full chip,
+ * as with oplport's switches: a project that drops the group in without
+ * being told anything gets an OPL3 (which is also what oplport's identity
+ * reply announces by default), and an OPL2-only build asks for it. */
 #ifndef FM_OPL3
-#define FM_OPL3 0
+#define FM_OPL3 1
 #endif
 
 /* channels in one register bank; the second bank (OPL3) adds another 9 */

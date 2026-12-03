@@ -47,6 +47,10 @@
 #include <stdint.h>
 #include "opl_link.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* OPLPORT_SYSEX=0 compiles opl_sysex.c to nothing, as OPLPORT_LINK=0 does
  * opl_link.c: this half needs a two-way USB-MIDI port to be worth anything,
  * and a build without one leaves it out (the firmware's APP_SYSEX drives it,
@@ -96,4 +100,8 @@ void opl_sysex_drop(void);
 
 opl_link_t *opl_sysex_link(void);
 
+#ifdef __cplusplus
+}
 #endif
+
+#endif /* OPL_SYSEX_H */

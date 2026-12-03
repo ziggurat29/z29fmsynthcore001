@@ -28,6 +28,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define PKT7_CRC_INIT 0xFFFFu
 
 uint16_t pkt7_crc16(uint16_t crc, const uint8_t *p, size_t n);
@@ -69,4 +73,8 @@ static inline void pkt7_rx_init(pkt7_rx_t *u)
  * false when it was an MSB symbol. */
 bool pkt7_rx_sym(pkt7_rx_t *u, uint8_t sym, uint8_t *byte);
 
+#ifdef __cplusplus
+}
 #endif
+
+#endif /* PKT7_H */
