@@ -555,8 +555,8 @@ static void test_sustain(void)
 		fm_synth_midi(&g_s, 0x90, (uint8_t)(40 + i), 100);
 	fm_synth_midi(&g_s, 0x80, 45, 0);	/* pedal holds it */
 	unsigned v45 = voice_of(0, 45);
-	fm_synth_midi(&g_s, 0x90, 70, 100);
-	CHECK(v45 < FM_VOICES && g_s.v[v45].note == 70, "stole a voice other than the pedal-held one");
+	fm_synth_midi(&g_s, 0x90, 120, 100);	/* above every held note, so not a retrigger */
+	CHECK(v45 < FM_VOICES && g_s.v[v45].note == 120, "stole a voice other than the pedal-held one");
 	/* all sound off: silent at once */
 	fm_synth_midi(&g_s, 0xB0, 120, 0);
 	render(buf, FS / 100);
@@ -1503,6 +1503,150 @@ static void test_bank_stream(void)
 	CHECK(stream_same(g_b2, g_b2_len, FM_BANK_MAX), "v2 OPL2 4-op");
 }
 
+#if FM_SYNTH_CHIPS > 1
+/* chip k's register for voice i (its channel there) */
+static uint8_t chip_reg(unsigned i, unsigned base)
+{
+	unsigned c = i % FM_OPL_CHANNELS;
+	return fm_opl_reg(fm_synth_chip(&g_s, i / FM_OPL_CHANNELS),
+			(uint16_t)(fm_opl_chan_bank(c) + base + c % FM_OPL_CHANNELS_BANK));
+}
+
+/* FM_SYNTH_CHIPS chips: every chip's voices taken before a steal (4-op and
+ * 2-op), the pairable channels still kept free on each, rhythm mode on chip
+ * 0 alone, the chip-wide settings on all, and the render the chips' sum */
+static void test_multichip(void)
+{
+	static fm_bank_store_t st;
+	static fm_instr_t pool[FM_BANK_MAX];
+	static fm_synth_t a, b;
+	static int16_t buf[2 * FM_BLOCK_MAX], ba[2 * FM_BLOCK_MAX], bb[2 * FM_BLOCK_MAX];
+	const unsigned four_max = FM_SYNTH_CHIPS * 6u;
+	fm_patch_t org = g_fm_patches[2].p;	/* organ: sustains */
+	unsigned i, k, per[FM_SYNTH_CHIPS], bad;
+
+	CHECK(fm_synth_chip(&g_s, 0) == &g_s.opl && fm_synth_chip(&g_s, FM_SYNTH_CHIPS) == NULL, "chip()");
+
+	/* no chip an OPL3 until the first note; then every one */
+	midi_setup();
+	for (k = 0, bad = 0; k < FM_SYNTH_CHIPS; k++)
+		bad += fm_opl_opl3(fm_synth_chip(&g_s, k)) || fm_opl_reg(fm_synth_chip(&g_s, k), 0x01) != 0x20;
+	CHECK(bad == 0, "init: %u chips wrong", bad);
+	fm_synth_midi(&g_s, 0x90, 60, 100);
+	for (k = 0, bad = 0; k < FM_SYNTH_CHIPS; k++)
+		bad += !fm_opl_opl3(fm_synth_chip(&g_s, k));
+	CHECK(bad == 0, "first note: %u chips not OPL3", bad);
+
+	/* 4-op: six pairs a chip, every one taken before a steal */
+	b2_begin(FM_BANK_CHIP_OPL3);
+	b2_add(FM_BANK_K_4OP, 1, &org, &org, 0, 0);
+	CHECK(fm_bank_load(&st, pool, FM_BANK_MAX, g_b2, g_b2_len) == FM_BANK_OK, "load");
+	midi_setup();
+	fm_synth_program(&g_s, 0, NULL);
+	fm_bank_apply(&st, &g_s);
+	fm_synth_midi(&g_s, 0xC0, 1, 0);
+	for (i = 0; i < four_max; i++)
+		fm_synth_note_on(&g_s, 0, 40 + i, 100);
+	render(buf, FM_BLOCK_MAX);
+	memset(per, 0, sizeof(per));
+	for (i = 0, bad = 0; i < FM_VOICES; i++)
+		if (g_s.v[i].keyed) {
+			per[i / FM_OPL_CHANNELS]++;
+			/* the pair bit is set on the voice's own chip */
+			bad += !g_s.v[i].patch34 || !((fm_opl_reg(fm_synth_chip(&g_s, i / FM_OPL_CHANNELS), FM_OPL_R_4OP) >>
+					(i % 9u + (i % FM_OPL_CHANNELS >= 9u ? 3u : 0u))) & 1u);
+		}
+	CHECK(g_s.steals == 0 && fm_synth_keyed(&g_s) == four_max && bad == 0,
+			"%u 4-op notes: %u steals, %u keyed, %u bad", four_max, g_s.steals, fm_synth_keyed(&g_s), bad);
+	for (k = 0; k < FM_SYNTH_CHIPS; k++)
+		CHECK(per[k] == 6, "chip %u: %u 4-op voices", k, per[k]);
+	fm_synth_note_on(&g_s, 0, 100, 100);
+	CHECK(g_s.steals == 1 && voice_of(0, 40) == FM_VOICES, "4-op note %u: %u steals", four_max + 1, g_s.steals);
+	fm_synth_silence(&g_s);
+
+	/* 2-op: the channels that cannot pair first, on every chip (chip 0's 6-8
+	 * after the unpaired ones: rhythm mode would take them) */
+	midi_setup();
+	fm_synth_program(&g_s, 0, &org);
+	for (i = 0; i < 3u * (2u * FM_SYNTH_CHIPS - 1u); i++)
+		fm_synth_note_on(&g_s, 0, 40 + i, 100);
+	for (i = 0, bad = 0; i < FM_VOICES; i++) {
+		unsigned c = i % FM_OPL_CHANNELS;
+		if (g_s.v[i].keyed && !(c >= 15u || (c >= 6u && c < 9u && i >= FM_OPL_CHANNELS)))
+			bad++;
+	}
+	CHECK(bad == 0 && g_s.steals == 0, "2-op: %u notes on pairable channels", bad);
+	/* then every voice of every chip, then a steal */
+	for (i = 3u * (2u * FM_SYNTH_CHIPS - 1u); i < FM_VOICES; i++)
+		fm_synth_note_on(&g_s, 0, 40 + i, 100);
+	CHECK(fm_synth_keyed(&g_s) == FM_VOICES && g_s.steals == 0, "2-op: %u keyed, %u steals",
+			fm_synth_keyed(&g_s), g_s.steals);
+	fm_synth_note_on(&g_s, 0, 120, 100);
+	CHECK(g_s.steals == 1, "2-op note %u: %u steals", FM_VOICES + 1, g_s.steals);
+	fm_synth_silence(&g_s);
+
+	/* rhythm mode: chip 0's 6-8 only; the other chips keep every voice */
+	midi_setup();
+	fm_synth_program(&g_s, 0, &org);
+	fm_synth_rhythm(&g_s, true);
+	for (k = 1, bad = 0; k < FM_SYNTH_CHIPS; k++)
+		bad += (fm_opl_reg(fm_synth_chip(&g_s, k), 0xBD) & FM_RHY_ON) != 0;
+	CHECK(g_s.nvoices == FM_VOICES - 3u && (fm_opl_reg(&g_s.opl, 0xBD) & FM_RHY_ON) && bad == 0,
+			"rhythm: %u voices, %u other chips in rhythm mode", g_s.nvoices, bad);
+	for (i = 0; i < FM_VOICES - 3u; i++)
+		fm_synth_note_on(&g_s, 0, 30 + i, 100);
+	for (i = 6, bad = 0; i < 9u; i++)
+		bad += g_s.v[i].keyed;
+	CHECK(bad == 0 && g_s.steals == 0 && fm_synth_keyed(&g_s) == FM_VOICES - 3u,
+			"rhythm: %u keyed, %u steals, %u on drum channels", fm_synth_keyed(&g_s), g_s.steals, bad);
+	fm_synth_silence(&g_s);
+
+	/* stereo and the DC blocker reach every chip; the render is their sum */
+	midi_setup();
+	fm_synth_stereo(&g_s, true);
+	fm_synth_dc_block(&g_s, true);
+	for (k = 0, bad = 0; k < FM_SYNTH_CHIPS; k++)
+		bad += !fm_opl_stereo_on(fm_synth_chip(&g_s, k)) ||
+				fm_opl_dc_block_on(fm_synth_chip(&g_s, k)) != fm_opl_dc_block_on(&g_s.opl);
+	CHECK(bad == 0 && fm_synth_out_ch(&g_s) == 2u, "stereo / DC blocker: %u chips differ", bad);
+	/* off for the sum: a silenced chip's blocker still puts out its mean */
+	fm_synth_dc_block(&g_s, false);
+	fm_synth_program(&g_s, 0, &org);
+	for (i = 0; i < FM_VOICES; i++)
+		fm_synth_note_on(&g_s, 0, 36 + i, 127);
+	render(buf, FM_BLOCK_MAX);
+	a = g_s;
+	b = g_s;
+	fm_opl_silence(&a.opl);		/* a: the other chips alone */
+	for (k = 1; k < FM_SYNTH_CHIPS; k++)
+		fm_opl_silence(fm_synth_chip(&b, k));	/* b: chip 0 alone */
+	fm_synth_render(&g_s, buf, FM_BLOCK_MAX);
+	fm_synth_render(&a, ba, FM_BLOCK_MAX);
+	fm_synth_render(&b, bb, FM_BLOCK_MAX);
+	int peak_a = 0, peak_b = 0;
+	for (i = 0, bad = 0; i < 2u * FM_BLOCK_MAX; i++) {
+		int32_t sum = (int32_t)ba[i] + bb[i];
+		sum = sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum;
+		bad += buf[i] != sum;
+		peak_a = abs(ba[i]) > peak_a ? abs(ba[i]) : peak_a;
+		peak_b = abs(bb[i]) > peak_b ? abs(bb[i]) : peak_b;
+	}
+	CHECK(bad == 0 && peak_a > 0 && peak_b > 0, "render: %u samples not the chips' sum (peaks %d, %d)",
+			bad, peak_a, peak_b);
+
+	/* a fresh set of chips: all of them, stereo and the blocker kept */
+	fm_synth_dc_block(&g_s, true);
+	fm_synth_chips_reset(&g_s);
+	for (k = 0, bad = 0; k < FM_SYNTH_CHIPS; k++)
+		bad += fm_opl_opl3(fm_synth_chip(&g_s, k)) || !fm_opl_stereo_on(fm_synth_chip(&g_s, k)) ||
+				fm_opl_dc_block_on(fm_synth_chip(&g_s, k)) != fm_opl_dc_block_on(&g_s.opl) ||
+				chip_reg(k * FM_OPL_CHANNELS, 0xB0) != 0;
+	CHECK(bad == 0 && fm_synth_keyed(&g_s) == 0, "chips_reset: %u chips not fresh", bad);
+	fm_synth_stereo(&g_s, false);
+	fm_synth_dc_block(&g_s, false);
+}
+#endif
+
 static void test_opl3_synth(void)
 {
 	static fm_bank_store_t st;
@@ -1524,16 +1668,16 @@ static void test_opl3_synth(void)
 	/* 2-op notes keep the pairable channels free: the second bank's 6-8 first */
 	CHECK(last_voice() == 15, "first note on channel %u", last_voice());
 
-	/* 18 voices, then stealing */
+	/* every voice (18 a chip), then stealing */
 	midi_setup();
 	fm_synth_program(&g_s, 0, &org);
 	for (i = 0; i < FM_VOICES; i++)
 		fm_synth_note_on(&g_s, 0, 40 + i, 100);
 	render(buf, FM_BLOCK_MAX);
-	CHECK(fm_synth_active(&g_s) == 18 && g_s.steals == 0, "18 voices: %u active, %u steals",
+	CHECK(fm_synth_active(&g_s) == FM_VOICES && g_s.steals == 0, "every voice: %u active, %u steals",
 			fm_synth_active(&g_s), g_s.steals);
 	fm_synth_note_on(&g_s, 0, 90, 100);
-	CHECK(g_s.steals == 1 && voice_of(0, 40) == FM_VOICES, "19th note: %u steals", g_s.steals);
+	CHECK(g_s.steals == 1 && voice_of(0, 40) == FM_VOICES, "one more note: %u steals", g_s.steals);
 	fm_synth_silence(&g_s);
 
 	/* a bank: program 1 is 4-op, algorithm 3 (CNT 1, 1: op1 + op2->op3 + op4) */
@@ -1583,6 +1727,7 @@ static void test_opl3_synth(void)
 			"4-op note off");
 	fm_synth_silence(&g_s);
 
+#if FM_SYNTH_CHIPS == 1	/* one chip's six pairs; test_multichip has more chips */
 	/* six pairs: six 4-op notes, the seventh steals the oldest pair; 2-op notes
 	 * meanwhile take the six channels that cannot pair, leaving the pairs be */
 	midi_setup();
@@ -1609,10 +1754,11 @@ static void test_opl3_synth(void)
 	CHECK(v == FM_VOICES && g_s.steals == 2 && fm_opl_reg(&g_s.opl, FM_OPL_R_4OP) != 0x3F &&
 			!g_s.v[last_voice()].patch34, "2-op note broke a pair: 0x104 %02x", fm_opl_reg(&g_s.opl, FM_OPL_R_4OP));
 	fm_synth_silence(&g_s);
+#endif
 
 	/* pan: CC10 in three zones, followed while notes sound; an instrument's own pan wins */
 	midi_setup();
-	fm_opl_stereo(&g_s.opl, true);
+	fm_synth_stereo(&g_s, true);
 	fm_synth_midi(&g_s, 0xB0, 10, 0);
 	fm_synth_midi(&g_s, 0x90, 69, 127);
 	v = last_voice();
@@ -1640,7 +1786,7 @@ static void test_opl3_synth(void)
 	CHECK((fm_opl_reg(&g_s.opl, (uint16_t)(fm_opl_chan_bank(v) + 0xC0 + v % 9)) & 0x30) == 0x10,
 			"instrument pan overridden by CC10");
 	fm_synth_silence(&g_s);
-	fm_opl_stereo(&g_s.opl, false);
+	fm_synth_stereo(&g_s, false);
 }
 #endif
 
@@ -2417,6 +2563,9 @@ int main(void)
 	printf("test_bank_stream\n"); test_bank_stream();
 	printf("test_bank_full_4op\n"); test_bank_full_4op();
 	printf("test_opl3_synth\n");  test_opl3_synth();
+#if FM_SYNTH_CHIPS > 1
+	printf("test_multichip\n");  test_multichip();
+#endif
 #endif
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");
 	return g_fail;

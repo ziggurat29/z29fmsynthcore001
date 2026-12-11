@@ -78,6 +78,11 @@ $(BUILD)/test_synth_opl2: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 $(BUILD)/test_synth_slots175: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -DFM_BANK_SLOTS_MAX=175 -o $@ ../tests/test_synth.c $(FM_SRC) -lm
 
+# and across two chips (FM_SYNTH_CHIPS=2, which no board builds yet): twice
+# the voices, every chip's taken before a steal, the render their sum
+$(BUILD)/test_synth_chips2: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) -DFM_SYNTH_CHIPS=2 -o $@ ../tests/test_synth.c $(FM_SRC) -lm
+
 $(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_fmop.c $(FM_SRC) -lm
 
@@ -315,11 +320,12 @@ modsize: | $(BUILD)
 	awk 'function L(a,b,c,d,e){printf "modsize: %-8s %-21s text=%-6d data=%-5d bss=%d\n",a,b,c,d,e} $$1!=G{if(G!="")L(G,"TOTAL",gt,gd,gb);G=$$1;gt=gd=gb=0} {n=$$2;sub(/^\.\.\/fw\/core\//,"",n);L($$1,n,$$3,$$4,$$5);gt+=$$3;gd+=$$4;gb+=$$5;at+=$$3;ad+=$$4;ab+=$$5} END{if(G!="")L(G,"TOTAL",gt,gd,gb);L("all","GRAND TOTAL",at,ad,ab)}' $(MODSIZE_DIR)/sizes.txt; \
 	exit $$fail
 
-test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_led $(BUILD)/test_lamp $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2 $(BUILD)/test_synth_slots175
+test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_led $(BUILD)/test_lamp $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2 $(BUILD)/test_synth_slots175 $(BUILD)/test_synth_chips2
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
 	./$(BUILD)/test_synth_opl2
 	./$(BUILD)/test_synth_slots175
+	./$(BUILD)/test_synth_chips2
 	./$(BUILD)/test_filestore
 	./$(BUILD)/test_disk
 	./$(BUILD)/test_disk3

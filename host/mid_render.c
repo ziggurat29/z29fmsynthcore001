@@ -174,19 +174,19 @@ int main(int argc, char **argv)
 	fclose(in);
 
 	fm_synth_init(&g_s, fs << 8);
-	fm_opl_stereo(&g_s.opl, ch == 2);
-	fm_opl_dc_block(&g_s.opl, dc_block);
+	fm_synth_stereo(&g_s, ch == 2);
+	fm_synth_dc_block(&g_s, dc_block);
 	/* The core decides the frame width, not the flag: fm_opl_stereo() is a
 	 * no-op in an OPL2-only build (FM_OPL3=0 has no panning), so honouring -s
 	 * there would write ch * n samples out of an n-sample mono block, emitting
 	 * the uninitialised tail of buf as audio (and counting it as peak/clipped). */
-	if (ch > fm_opl_out_ch(&g_s.opl)) {
+	if (ch > fm_synth_out_ch(&g_s)) {
 		/* Only complain if stereo was actually asked for: it is the default
 		 * now, so warning whenever the core cannot do it would scold every
 		 * OPL2-only run for the flag it did not pass. */
 		if (asked_stereo)
 			fprintf(stderr, "%s: OPL2-only build (FM_OPL3=0) renders mono; -s ignored\n", argv[0]);
-		ch = fm_opl_out_ch(&g_s.opl);
+		ch = fm_synth_out_ch(&g_s);
 	}
 	if (bank) {
 		static uint8_t bimg[16384];
