@@ -72,6 +72,12 @@ $(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 $(BUILD)/test_synth_opl2: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -UFM_OPL3 -DFM_OPL3=0 -o $@ ../tests/test_synth.c $(FM_SRC) -lm
 
+# and on OPL3 with the bank pool held at 175 entries, as the RAM-short boards
+# build it (FM_BANK_SLOTS_MAX in their board.mk): one-byte bank index, a bank
+# 4-op throughout refused (its own binary, for the same reason)
+$(BUILD)/test_synth_slots175: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) -DFM_BANK_SLOTS_MAX=175 -o $@ ../tests/test_synth.c $(FM_SRC) -lm
+
 $(BUILD)/test_fmop: ../tests/test_fmop.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_fmop.c $(FM_SRC) -lm
 
@@ -309,10 +315,11 @@ modsize: | $(BUILD)
 	awk 'function L(a,b,c,d,e){printf "modsize: %-8s %-21s text=%-6d data=%-5d bss=%d\n",a,b,c,d,e} $$1!=G{if(G!="")L(G,"TOTAL",gt,gd,gb);G=$$1;gt=gd=gb=0} {n=$$2;sub(/^\.\.\/fw\/core\//,"",n);L($$1,n,$$3,$$4,$$5);gt+=$$3;gd+=$$4;gb+=$$5;at+=$$3;ad+=$$4;ab+=$$5} END{if(G!="")L(G,"TOTAL",gt,gd,gb);L("all","GRAND TOTAL",at,ad,ab)}' $(MODSIZE_DIR)/sizes.txt; \
 	exit $$fail
 
-test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_led $(BUILD)/test_lamp $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2
+test: modules $(BUILD)/test_opl_listen $(BUILD)/test_escdet $(BUILD)/test_led $(BUILD)/test_lamp $(BUILD)/test_fmop $(BUILD)/test_synth $(BUILD)/test_console $(BUILD)/test_console_min $(BUILD)/test_console_nopath $(BUILD)/test_filestore $(BUILD)/test_disk $(BUILD)/test_disk3 $(BUILD)/test_path $(BUILD)/test_vfs $(BUILD)/test_media $(BUILD)/test_script $(BUILD)/test_jobs $(BUILD)/test_player_ui $(BUILD)/test_synth_opl2 $(BUILD)/test_synth_slots175
 	./$(BUILD)/test_fmop
 	./$(BUILD)/test_synth
 	./$(BUILD)/test_synth_opl2
+	./$(BUILD)/test_synth_slots175
 	./$(BUILD)/test_filestore
 	./$(BUILD)/test_disk
 	./$(BUILD)/test_disk3

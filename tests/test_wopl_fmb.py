@@ -194,7 +194,8 @@ def test_wopl_fmb_re_exports_fmb_it_does_not_copy_it():
     copy (a copy is how the two writers would drift apart)"""
     for name in ("parse_fmb", "build_fmb", "needs_opl3", "CHIP_OPL2", "CHIP_OPL3",
                  "F_MELODIC_DRUMS", "FM_INSTR_CARRIER_LEVEL", "FM_INSTR_4OP", "FM_P_FBCNT",
-                 "PAN_BITS", "PATCH_BYTES", "PERC_FIRST", "PERC_COUNT", "FM_BANK_MAX"):
+                 "PAN_BITS", "PATCH_BYTES", "PERC_FIRST", "PERC_COUNT", "FM_BANK_MAX",
+                 "FM_BANK_SLOTS_OPL3", "FM_BANK_SLOTS_SMALL"):
         assert getattr(wopl_fmb, name) is getattr(fmb, name), name
 
 
@@ -474,7 +475,14 @@ def test_check_warns_when_the_entry_pool_would_overflow():
     full = {(False, 0, i): P4 for i in range(128)}
     lines = wopl_fmb.check_lines("big.wopl", wopl.parse(raw_bank(full, nperc=0)))
     assert "fmb_pool_entries: 256" in lines
-    assert any("FM_BANK_E_FULL" in ln for ln in lines)
+    # too big for the 175-entry pool, not for the OPL3 default's 350: the
+    # warning names both, so the reader knows which builds it fails on
+    full_warn = [ln for ln in lines if "FM_BANK_E_FULL" in ln]
+    assert len(full_warn) == 1
+    assert str(wopl_fmb.FM_BANK_SLOTS_OPL3) in full_warn[0]
+    assert str(wopl_fmb.FM_BANK_SLOTS_SMALL) in full_warn[0]
+    # the most a bank can need is what the OPL3 default holds
+    assert wopl_fmb.FM_BANK_SLOTS_OPL3 == 2 * wopl_fmb.FM_BANK_MAX
     assert not any("FM_BANK_E_FULL" in ln for ln in
                    wopl_fmb.check_lines("s.wopl", wopl.parse(raw_bank({(False, 0, 0): P2}))))
 

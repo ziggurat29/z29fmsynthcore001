@@ -68,7 +68,8 @@ import wopl					# noqa: E402
 # the .fmb side of all this lives in fmb.py (fm_bank.h: the constants, the one
 # reader, the one writer), shared with tools/learn_bank.py
 from fmb import (build_fmb, needs_opl3, parse_fmb,		# noqa: E402,F401
-                 CHIP_OPL2, CHIP_OPL3, FM_BANK_MAX, FM_INSTR_4OP, FM_INSTR_CARRIER_LEVEL,
+                 CHIP_OPL2, CHIP_OPL3, FM_BANK_MAX, FM_BANK_SLOTS_OPL3, FM_BANK_SLOTS_SMALL,
+                 FM_INSTR_4OP, FM_INSTR_CARRIER_LEVEL,
                  FM_P_FBCNT, F_MELODIC_DRUMS, PAN_BITS, PATCH_BYTES, PERC_COUNT, PERC_FIRST)
 
 # GM percussion notes 35..81 -> the WOPL rhythm-mode drum type, mirroring
@@ -438,10 +439,13 @@ def check_lines(path, bank):
         warn.append(f'{n["detune"]} instrument(s) with a second-voice detune: ignored (no second voice)')
     if n['note_offset_out_of_range']:
         warn.append(f'{n["note_offset_out_of_range"]} note offset(s) outside a signed byte: clamped')
-    if n['fmb_pool_entries'] > FM_BANK_MAX:
-        warn.append(f'{n["fmb_pool_entries"]} entry pool slot(s) needed, the board has '
-                    f'{FM_BANK_MAX} for all its banks together (a 4-op entry takes two): '
-                    'loading it on its own fails with FM_BANK_E_FULL')
+    # at most FM_BANK_SLOTS_OPL3: one entry per program / drum note, so only
+    # the smaller pool can be short
+    if n['fmb_pool_entries'] > FM_BANK_SLOTS_SMALL:
+        warn.append(f'{n["fmb_pool_entries"]} entry pool slot(s) needed (a 4-op entry takes two): '
+                    f'it loads on its own where FM_BANK_SLOTS_MAX is {FM_BANK_SLOTS_OPL3} (the OPL3 '
+                    f'default: the F411, the host renderer), but a build with {FM_BANK_SLOTS_SMALL} '
+                    '(the F401, the F103, any OPL2-only one) fails with FM_BANK_E_FULL')
     out.append(f'warnings: {len(warn)}')
     out += [f'warning: {w}' for w in warn]
 

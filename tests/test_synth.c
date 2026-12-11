@@ -1265,7 +1265,7 @@ static void test_bank(void)
 }
 
 /* v2 bank files: chip byte, 4-op entries (two pool entries), OPL3 pan bits */
-static uint8_t g_b2[FM_BANK_HDR2 + 6 * FM_BANK_ENTRY4];
+static uint8_t g_b2[FM_BANK_HDR2 + FM_BANK_MAX * FM_BANK_ENTRY4];	/* room for a bank 4-op throughout */
 static uint32_t g_b2_len;
 
 static void b2_begin(uint8_t chip)
@@ -1380,7 +1380,7 @@ static void test_bank_v2(void)
 static int stream_same(const uint8_t *img, uint32_t len, unsigned cap)
 {
 	static fm_bank_store_t st, st2;
-	static fm_instr_t pool[FM_BANK_MAX], pool2[FM_BANK_MAX];
+	static fm_instr_t pool[2u * FM_BANK_MAX], pool2[2u * FM_BANK_MAX];	/* any cap a test passes */
 	static const unsigned sizes[] = { 1, 2, 3, 5, 7, 16, 27 };
 	int rc;
 
@@ -1405,6 +1405,48 @@ static int stream_same(const uint8_t *img, uint32_t len, unsigned cap)
 		}
 	}
 	return 1;
+}
+
+/* a bank 4-op throughout: 175 instruments in 350 pool entries, the most any
+ * bank can need. It loads where FM_BANK_SLOTS_MAX has room (the OPL3
+ * default), and is refused whole where it does not (a build set to 175) */
+static void test_bank_full_4op(void)
+{
+	static fm_bank_store_t st;
+	static fm_instr_t pool[2u * FM_BANK_MAX + 1u];	/* one more than any bank needs */
+	const fm_patch_t *sine = &g_fm_patches[0].p, *bell = &g_fm_patches[5].p;
+	const unsigned full = 2u * FM_BANK_MAX;
+	int rc;
+
+	b2_begin(FM_BANK_CHIP_OPL3);
+	for (unsigned i = 0; i < 128u; i++)
+		b2_add(FM_BANK_K_4OP, (uint8_t)i, sine, bell, (int8_t)(i & 7u), 0);
+	for (unsigned i = 0; i < FM_PERC_COUNT; i++)
+		b2_add(FM_BANK_K_4OP | FM_BANK_K_PERC, (uint8_t)(FM_PERC_FIRST + i), bell, sine, 0, 0);
+	rc = fm_bank_load(&st, pool, full + 1u, g_b2, g_b2_len);
+#if FM_BANK_SLOTS_MAX >= 2u * (128u + FM_PERC_COUNT)
+	CHECK(rc == FM_BANK_OK && st.used == full && st.nmel == 128 && st.nperc == FM_PERC_COUNT,
+			"full 4-op bank: rc %d used %u nmel %u nperc %u", rc, st.used, st.nmel, st.nperc);
+	/* each instrument reaches its own pair, the drums' past entry 255 */
+	unsigned bad = 0;
+	for (unsigned i = 0; i < 128u; i++) {
+		const fm_instr_t *ins = fm_bank_instr(&st.b, false, i);
+		bad += ins != &pool[2u * i] || !(ins->flags & FM_INSTR_4OP) || ins->transpose != (int8_t)(i & 7u);
+	}
+	for (unsigned i = 0; i < FM_PERC_COUNT; i++) {
+		const fm_instr_t *ins = fm_bank_instr(&st.b, true, FM_PERC_FIRST + i);
+		bad += ins != &pool[256u + 2u * i] || !(ins->flags & FM_INSTR_4OP) ||
+				memcmp(ins[1].p.r, sine->r, FM_PATCH_BYTES) != 0;
+	}
+	CHECK(bad == 0 && st.perc_ix[FM_PERC_COUNT - 1] == full - 1u, "full 4-op bank: %u misplaced", bad);
+	/* the caller's pool still bounds it: one entry short refuses it whole */
+	CHECK(fm_bank_load(&st, pool, full - 1u, g_b2, g_b2_len) == FM_BANK_E_FULL && st.used == 0 &&
+			st.nmel == 0, "full 4-op bank, pool one short");
+	CHECK(stream_same(g_b2, g_b2_len, full), "full 4-op bank in pieces");
+#else
+	CHECK(rc == FM_BANK_E_FULL && st.used == 0 && st.nmel == 0,
+			"full 4-op bank past FM_BANK_SLOTS_MAX %u: rc %d", (unsigned)FM_BANK_SLOTS_MAX, rc);
+#endif
 }
 
 static void test_bank_stream(void)
@@ -2373,6 +2415,7 @@ int main(void)
 	/* test_bank_stream lives in the OPL3 block above, so its call belongs
 	 * here: calling it unguarded is what broke the OPL2-only build */
 	printf("test_bank_stream\n"); test_bank_stream();
+	printf("test_bank_full_4op\n"); test_bank_full_4op();
 	printf("test_opl3_synth\n");  test_opl3_synth();
 #endif
 	printf(g_fail ? "FAILED\n" : "ALL PASSED\n");

@@ -40,7 +40,12 @@ FM_INSTR_CARRIER_LEVEL = 0x01	# level on the carrier alone, as game drivers do
 FM_INSTR_4OP = 0x02		# the loader sets this one itself, from the entry kind
 PERC_FIRST = 35
 PERC_COUNT = 47
-FM_BANK_MAX = 128 + PERC_COUNT		# the board's whole entry pool, a 4-op entry taking two
+FM_BANK_MAX = 128 + PERC_COUNT		# instruments in a bank, at most (fm_bank.h)
+# the entry pool (FM_BANK_SLOTS_MAX, fm_synth.h), a 4-op instrument taking two
+# entries: the core's OPL3 default holds any bank; a build may set it to
+# FM_BANK_MAX instead (the RAM-short boards do), and an OPL2-only one has that
+FM_BANK_SLOTS_OPL3 = 2 * FM_BANK_MAX
+FM_BANK_SLOTS_SMALL = FM_BANK_MAX
 EXT = '.fmb'
 DEFAULT_NAME = 'default.fmb'
 

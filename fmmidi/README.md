@@ -123,9 +123,9 @@ yourself, do the same.
 
 ```c
 static fm_bank_store_t st;
-static fm_instr_t pool[FM_BANK_MAX];
+static fm_instr_t pool[FM_BANK_SLOTS_MAX];
 
-rc = fm_bank_load(&st, pool, FM_BANK_MAX, bank_image, bank_len);
+rc = fm_bank_load(&st, pool, FM_BANK_SLOTS_MAX, bank_image, bank_len);
 fm_bank_apply(&st, &s);          /* fm_synth_bank() + the drum mode its flags ask for */
 ```
 
@@ -182,8 +182,18 @@ checking whether a build is dragging this group in by accident.
 
 RAM, host figures: `fm_synth_t` 5456 bytes with OPL3 (3024 without), of which
 the embedded `fm_opl_t` is most; `fm_smf_t` 2848 bytes, dominated by
-`FM_SMF_MAX_TRACKS` windows; `fm_bank_store_t` 224 bytes plus a caller-sized
-pool of 14-byte `fm_instr_t` entries (up to `FM_BANK_MAX` = 175).
+`FM_SMF_MAX_TRACKS` windows; `fm_bank_store_t` 400 bytes with OPL3 (224
+without) plus a caller-sized pool of 14-byte `fm_instr_t` entries, up to
+`FM_BANK_SLOTS_MAX`.
+
+`FM_BANK_SLOTS_MAX` (a `-D` for the whole build: `fm_bank_t`'s layout
+depends on it) is the most pool entries a load uses. A bank has at most
+`FM_BANK_MAX` = 175 instruments, and a 4-op one takes two entries, so the
+default is 350 with OPL3 (any bank fits, 4,900 bytes of pool) and 175
+without (no 4-op entries). Set to 255 or less, the bank's index is one byte
+per instrument rather than two: `-DFM_BANK_SLOTS_MAX=175` on an OPL3 build
+keeps the smaller index and a 2,450-byte pool, which fits every 2-op bank but
+only half of one that is 4-op throughout (`FM_BANK_E_FULL`).
 
 ## Building it standalone
 
