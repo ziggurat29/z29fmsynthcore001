@@ -8,13 +8,17 @@ rem (verified by SHA-256 on DRO and MIDI renders).
 rem
 rem   build-win.bat                 build all four -> build\win\*.exe
 rem   build-win.bat dro_render      build only the named tool(s)
-rem   set FM_OPL3=0 & build-win.bat    OPL2-only core (a development clamp only),
+rem   set "FM_OPL3=0" & build-win.bat  OPL2-only core (a development clamp only),
 rem                                   into build\win\opl2only\ instead
-rem FM_OPL3 defaults to 1, like host/Makefile.
+rem   set "FM_SYNTH_CHIPS=2" & build-win.bat mid_render
+rem                                 MIDI synth across two OPL chips (36 voices
+rem                                   on OPL3), into build\win\chips2\ instead
+rem FM_OPL3 defaults to 1 and FM_SYNTH_CHIPS to 1, like host/Makefile.
 setlocal
 cd /d "%~dp0"
 
 if not defined FM_OPL3 set "FM_OPL3=1"
+if not defined FM_SYNTH_CHIPS set "FM_SYNTH_CHIPS=1"
 
 set "TOOLS=%*"
 if "%TOOLS%"=="" set "TOOLS=render_wav render_patches dro_render mid_render"
@@ -40,13 +44,15 @@ rem BUILD=build/opl2only: same exe names, different synth core, so sharing one
 rem directory would silently overwrite the OPL3 build (and mix the .obj files).
 set "OUT=build\win"
 if "%FM_OPL3%"=="0" set "OUT=build\win\opl2only"
+rem likewise a chip count other than 1: fm_synth_t's layout differs
+if not "%FM_SYNTH_CHIPS%"=="1" set "OUT=%OUT%\chips%FM_SYNTH_CHIPS%"
 if not exist "%OUT%" mkdir "%OUT%"
 
-set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /I..\fw\core\fmopl /I..\fw\core\fmplay /I..\fw\core\fmdro /I..\fw\core\fmmidi"
+set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /DFM_SYNTH_CHIPS=%FM_SYNTH_CHIPS% /I..\fw\core\fmopl /I..\fw\core\fmplay /I..\fw\core\fmdro /I..\fw\core\fmmidi"
 
 for %%T in (%TOOLS%) do call :build %%T || exit /b 1
 
-echo build-win: built %TOOLS% in host\%OUT% (FM_OPL3=%FM_OPL3%)
+echo build-win: built %TOOLS% in host\%OUT% (FM_OPL3=%FM_OPL3% FM_SYNTH_CHIPS=%FM_SYNTH_CHIPS%)
 exit /b 0
 
 :check

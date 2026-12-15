@@ -19,6 +19,12 @@ FM_OPT_REGS ?= 1
 # FM_OPT_LIN=1: linear sine x interpolated gain amplitude path (fw/Makefile);
 # NOT bit-identical (rounding differs). Use another BUILD= per value.
 FM_OPT_LIN ?= 1
+# FM_SYNTH_CHIPS: OPL chips mid_render's MIDI synth plays across (fm_synth.h),
+# 18 voices each. 1 is what every board builds; 2 renders a song too busy for
+# one chip without the steals. mid_render only (the tests build their own chip
+# counts), and use another BUILD= per value (no rebuild on a flag), e.g.
+#   make -C host BUILD=build/chips2 FM_SYNTH_CHIPS=2 build/chips2/mid_render
+FM_SYNTH_CHIPS ?= 1
 # the flags without any -I: the module-isolation gate below needs to hand each
 # group its own include paths and only those, so it starts from these
 CFLAGS_NOINC := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN)
@@ -59,7 +65,7 @@ $(BUILD)/dro_render: dro_render.c hostargs.h $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ dro_render.c $(FM_SRC) -lm
 
 $(BUILD)/mid_render: mid_render.c hostargs.h $(FM_SRC) $(FM_HDR) | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ mid_render.c $(FM_SRC) -lm
+	$(CC) $(CFLAGS) -DFM_SYNTH_CHIPS=$(FM_SYNTH_CHIPS) -o $@ mid_render.c $(FM_SRC) -lm
 
 $(BUILD)/test_synth: ../tests/test_synth.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ ../tests/test_synth.c $(FM_SRC) -lm

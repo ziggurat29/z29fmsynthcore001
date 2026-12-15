@@ -17,6 +17,11 @@
  * cover both channels' samples). The output DC blocker is on, as on the
  * board; --no-dc-block renders without it (A/B).
  *
+ * The synth plays across FM_SYNTH_CHIPS OPL chips (fm_synth.h), fixed when it
+ * is built: 1 as every board builds it, or e.g. 2 for a song too busy for one
+ * chip (host/Makefile FM_SYNTH_CHIPS=, build-win.bat likewise). --help and the
+ * closing line say which.
+ *
  * Every option also has the one-letter spelling it has always had, and may now
  * come before, after or between the file names (hostargs.h).
  */
@@ -33,6 +38,11 @@ static fm_smf_t g_m;
 static fm_bank_store_t g_bank;
 static fm_instr_t g_pool[FM_BANK_SLOTS_MAX];
 static FILE *g_f;
+
+/* 4-op notes the synth can hold at once: an OPL3 chip pairs channels 0+3,
+ * 1+4, 2+5, 9+12, 10+13, 11+14 (fm_synth.h), so 6 a chip; OPL2 has none. A
+ * bank 4-op throughout runs out here, well short of FM_VOICES. */
+#define VOICES_4OP (FM_OPL3 ? 6u * FM_SYNTH_CHIPS : 0u)
 
 static void put16(uint16_t v) { fputc(v & 0xFF, g_f); fputc(v >> 8, g_f); }
 static void put32(uint32_t v) { put16((uint16_t)v); put16((uint16_t)(v >> 16)); }
@@ -54,7 +64,10 @@ static void usage(const char *me)
 		"      --mono            mono: one channel, panning folded (L + R) / 2\n"
 		"  -D, --no-dc-block     render without the output DC blocker (A/B)\n"
 		"  -h, --help            this\n"
-		"Options may come before, after or between the file names.\n", me);
+		"Options may come before, after or between the file names.\n"
+		"This build: %u OPL chip(s), %u voices, up to %u of them 4-op (FM_SYNTH_CHIPS,\n"
+		"set when built).\n",
+		me, (unsigned)FM_SYNTH_CHIPS, (unsigned)FM_VOICES, (unsigned)VOICES_4OP);
 }
 
 /* '--bank auto': the song's own bank, else its folder's, else none -- the chain
@@ -241,7 +254,9 @@ int main(int argc, char **argv)
 	fseek(g_f, 4, SEEK_SET); put32(36 + n * 2u * ch);
 	fseek(g_f, 40, SEEK_SET); put32(n * 2u * ch);
 	fclose(g_f);
-	printf("wrote %s: %.2f s at %u Hz %s; %u notes, %u steals, max %u voices busy, peak %d, %u clipped, %u events skipped\n",
-			out_path, n / (double)fs, fs, ch == 2 ? "stereo" : "mono", g_m.notes, g_s.steals, max_active, peak, clipped, g_m.skipped);
+	printf("wrote %s: %.2f s at %u Hz %s; %u notes, %u steals, max %u voices busy (%u chip%s: %u voices, %u if 4-op), peak %d, %u clipped, %u events skipped\n",
+			out_path, n / (double)fs, fs, ch == 2 ? "stereo" : "mono", g_m.notes, g_s.steals, max_active,
+			(unsigned)FM_SYNTH_CHIPS, FM_SYNTH_CHIPS > 1 ? "s" : "", (unsigned)FM_VOICES, (unsigned)VOICES_4OP,
+			peak, clipped, g_m.skipped);
 	return 0;
 }
