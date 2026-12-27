@@ -22,6 +22,10 @@ renderer takes one on its command line:
 
     mid_render song.mid song.wav -b banks/fatman-4op.fmb
 
+It is built to play across three chips (`FM_SYNTH_CHIPS`), which removes nearly
+all of the 4-op bank's voice stealing. A device with one chip can be heard with
+`FM_SYNTH_CHIPS=1`.
+
 ## Where they come from
 
 They are The Fat Man's General MIDI sets, by K. Weston Phelan and George

@@ -220,7 +220,7 @@ its `bss` is 0 below, on the host and on ARM alike):
   collects waits in that buffer, and a reply due while one waits is dropped --
   nothing here ever waits for the PC.
 
-`tools/board_proto.py` is the host-side sender.
+`tools/oplsend.py` and `tools/midisend.py` are host-side senders.
 
 ## Measured code size
 

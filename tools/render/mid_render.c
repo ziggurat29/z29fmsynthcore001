@@ -16,8 +16,8 @@
  * cover both channels' samples). The output DC blocker is on by default; --no-dc-block renders without it (A/B).
  *
  * The synth plays across FM_SYNTH_CHIPS OPL chips (fm_synth.h), fixed when it
- * is built: 1 by default, or e.g. 2 for a song too busy for one
- * chip (Makefile FM_SYNTH_CHIPS=, build-win.bat likewise). --help and the
+ * is built: the renderer's build files default to 3, since a 4-op bank steals
+ * heavily on one (Makefile FM_SYNTH_CHIPS=, build-win.bat likewise). --help and the
  * closing line say which.
  *
  * Every option also has the one-letter spelling it has always had, and may now
@@ -171,7 +171,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	/* the word stands for the chain rather than for a file of that name, as it
-	 * does for tools/midi_send.py --bank */
+	 * does for tools/midisend.py --bank */
 	if (bank && !strcmp(bank, "auto")) {
 		bank = auto_bank(in_path, bankbuf, sizeof bankbuf, &how);
 		if (!bank)
