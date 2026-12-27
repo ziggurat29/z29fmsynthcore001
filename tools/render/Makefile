@@ -18,11 +18,12 @@ FM_OPT_REGS ?= 1
 # NOT bit-identical (rounding differs). Use another BUILD= per value.
 FM_OPT_LIN ?= 1
 # FM_SYNTH_CHIPS: OPL chips mid_render's MIDI synth plays across (fm_synth.h),
-# 18 voices each. 1 is the default; 2 renders a song too busy for
-# one chip without the steals. mid_render only (the tests build their own chip
-# counts), and use another BUILD= per value (no rebuild on a flag), e.g.
-#   make -C tools/render BUILD=build/chips2 FM_SYNTH_CHIPS=2 build/chips2/mid_render
-FM_SYNTH_CHIPS ?= 1
+# 18 voices each, 1..4. 3 by default: a 4-op bank steals voices heavily on one
+# chip, which plays at most six 4-op notes at once. 1 renders what a one-chip
+# device would. mid_render only; use another BUILD= per value (no rebuild on a
+# flag), e.g.
+#   make -C tools/render BUILD=build/chips1 FM_SYNTH_CHIPS=1 build/chips1/mid_render
+FM_SYNTH_CHIPS ?= 3
 # compiler flags
 CFLAGS_NOINC := -std=c11 -O2 -Wall -Wextra -Werror -D_DEFAULT_SOURCE -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN)
 CFLAGS  := $(CFLAGS_NOINC) $(addprefix -I,$(FM_DIRS))

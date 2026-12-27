@@ -9,15 +9,15 @@ rem   build-win.bat                 build all four -> build\win\*.exe
 rem   build-win.bat dro_render      build only the named tool(s)
 rem   set "FM_OPL3=0" & build-win.bat  OPL2-only core (a development clamp only),
 rem                                   into build\win\opl2only\ instead
-rem   set "FM_SYNTH_CHIPS=2" & build-win.bat mid_render
+rem   set "FM_SYNTH_CHIPS=1" & build-win.bat mid_render
 rem                                 MIDI synth across two OPL chips (36 voices
 rem                                   on OPL3), into build\win\chips2\ instead
-rem FM_OPL3 defaults to 1 and FM_SYNTH_CHIPS to 1, like the Makefile.
+rem FM_OPL3 defaults to 1 and FM_SYNTH_CHIPS to 3, like the Makefile.
 setlocal
 cd /d "%~dp0"
 
 if not defined FM_OPL3 set "FM_OPL3=1"
-if not defined FM_SYNTH_CHIPS set "FM_SYNTH_CHIPS=1"
+if not defined FM_SYNTH_CHIPS set "FM_SYNTH_CHIPS=3"
 
 set "TOOLS=%*"
 if "%TOOLS%"=="" set "TOOLS=render_wav render_patches dro_render mid_render"
@@ -44,10 +44,10 @@ rem directory would silently overwrite the OPL3 build (and mix the .obj files).
 set "OUT=build\win"
 if "%FM_OPL3%"=="0" set "OUT=build\win\opl2only"
 rem likewise a chip count other than 1: fm_synth_t's layout differs
-if not "%FM_SYNTH_CHIPS%"=="1" set "OUT=%OUT%\chips%FM_SYNTH_CHIPS%"
+if not "%FM_SYNTH_CHIPS%"=="3" set "OUT=%OUT%\chips%FM_SYNTH_CHIPS%"
 if not exist "%OUT%" mkdir "%OUT%"
 
-set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /DFM_SYNTH_CHIPS=%FM_SYNTH_CHIPS% /I..\..\fmopl /I..\..\fmplay /I..\..\fmdro /I..\..\fmmidi"
+set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /I..\..\fmopl /I..\..\fmplay /I..\..\fmdro /I..\..\fmmidi"
 
 for %%T in (%TOOLS%) do call :build %%T || exit /b 1
 
@@ -64,7 +64,10 @@ exit /b 1
 
 :build
 echo build-win: %~1
-cl %CFLAGS% /Fo%OUT%\ /Fe%OUT%\%~1.exe %~1.c ..\..\fmopl\*.c ..\..\fmplay\*.c ..\..\fmdro\*.c ..\..\fmmidi\*.c
+rem only mid_render plays MIDI across several chips
+set "CHIPDEF="
+if "%~1"=="mid_render" set "CHIPDEF=/DFM_SYNTH_CHIPS=%FM_SYNTH_CHIPS%"
+cl %CFLAGS% %CHIPDEF% /Fo%OUT%\ /Fe%OUT%\%~1.exe %~1.c ..\..\fmopl\*.c ..\..\fmplay\*.c ..\..\fmdro\*.c ..\..\fmmidi\*.c
 if errorlevel 1 goto build_fail
 exit /b 0
 :build_fail

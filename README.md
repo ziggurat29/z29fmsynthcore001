@@ -1,4 +1,4 @@
-# fmcore
+# z29fmsynthcore001
 
 A portable C FM synthesizer core (OPL2/OPL3 emulation), a General MIDI layer,
 MIDI file and DRO players, and the OPL wire protocol.
@@ -27,3 +27,5 @@ directories on the include path. There is no separate library build.
     tools\render\build-win.bat    # host renderers (MSVC)
     make -C tests test            # C tests and module-isolation probes
     python -m pytest tests        # Python tests
+
+`tools/README.md` covers the Python tools.

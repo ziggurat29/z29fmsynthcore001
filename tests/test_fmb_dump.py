@@ -1,6 +1,6 @@
-"""tools/fmb_dump.py: an .fmb bank decoded to text as the loader (fm_bank.c)
+"""tools/wopl_fmb.py: an .fmb bank decoded to text as the loader (fm_bank.c)
 and the synth (fm_synth.c, fm_opl.c) see it. Every bank here is built by
-tools/fmb.py build_fmb, so nothing outside git is needed."""
+tools/wopl_fmb.py build_fmb, so nothing outside git is needed."""
 import pathlib
 import sys
 
@@ -8,8 +8,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-import fmb  # noqa: E402
-import fmb_dump  # noqa: E402
+import wopl_fmb  # noqa: E402
 
 
 def patch(mchar=0x01, cchar=0x01, mtl=0x10, ctl=0x00, mardr=0xF2, cardr=0xF3,
@@ -18,9 +17,9 @@ def patch(mchar=0x01, cchar=0x01, mtl=0x10, ctl=0x00, mardr=0xF2, cardr=0xF3,
     return bytes((mchar, cchar, mtl, ctl, mardr, cardr, mslrr, cslrr, mwave, cwave, fbcnt))
 
 
-def run(entries, flags=0, chip=fmb.CHIP_OPL3, **kw):
+def run(entries, flags=0, chip=wopl_fmb.CHIP_OPL3, **kw):
     lines = []
-    fmb_dump.dump('t.fmb', fmb.build_fmb(flags, chip, entries), out=lines.append, **kw)
+    wopl_fmb.dump('t.fmb', wopl_fmb.build_fmb(flags, chip, entries), out=lines.append, **kw)
     return lines
 
 
@@ -53,7 +52,7 @@ def test_operator_fields_decode():
 
 def test_ksl_register_order_is_not_monotonic():
     # register value 1 = 3 dB/oct, 2 = 1.5, 3 = 6 (fm_opl.c s_ksl_shift)
-    assert fmb_dump.KSL == ('0', '3', '1.5', '6')
+    assert wopl_fmb.KSL == ('0', '3', '1.5', '6')
 
 
 def test_additive_two_op_both_heard():
@@ -99,7 +98,7 @@ def test_repeat_same_size_reuses_other_size_allocates():
 
 def test_opl2_bank_masks_like_the_loader():
     r = patch(mwave=6, cwave=1, fbcnt=0x30 | 0x02)		# pan bits + waveform 6
-    lines = run([(False, 2, r, 0, 0)], chip=fmb.CHIP_OPL2)
+    lines = run([(False, 2, r, 0, 0)], chip=wopl_fmb.CHIP_OPL2)
     blk = block(lines, 'prog   2')
     assert 'pan' not in blk[1]					# an OPL2 bank has no pan
     assert blk[3].split()[10:12] == ['2', 'abs-sine']		# 6 & 3
@@ -126,7 +125,7 @@ def test_rhythm_mode_drums():
     assert 'no drum, silent' in block(lines, 'drum  71')[1]
     assert any('drum  71' in ln and 'plays nothing' in ln for ln in lines)
     # the melodic-drums flag: no rhythm talk at all
-    lines = run(es, flags=fmb.F_MELODIC_DRUMS)
+    lines = run(es, flags=wopl_fmb.F_MELODIC_DRUMS)
     assert not any('rhythm mode:' in ln or 'plays nothing' in ln for ln in lines)
 
 
@@ -137,7 +136,7 @@ def test_four_op_second_half_pan_and_feedback_flagged():
 
 
 def test_fixed_note_bit7_and_flags():
-    lines = run([(False, 0, patch(), -12, 0x80 | 60, fmb.FM_INSTR_CARRIER_LEVEL | 0x40)])
+    lines = run([(False, 0, patch(), -12, 0x80 | 60, wopl_fmb.FM_INSTR_CARRIER_LEVEL | 0x40)])
     blk = block(lines, 'prog   0')
     assert 'transpose -12' in blk[1] and 'fixed C4 (60)' in blk[1] and 'carrier-level' in blk[1]
     assert any('bit 7 masked off on load -> 60' in ln for ln in lines)
@@ -147,19 +146,19 @@ def test_fixed_note_bit7_and_flags():
 def test_refuses_what_the_loader_refuses():
     with pytest.raises(ValueError, match='FM_BANK_E_ENTRY'):
         run([(True, 34, patch(), 0, 0)])			# below GM drum 35
-    img = bytearray(fmb.build_fmb(0, fmb.CHIP_OPL3, [(False, 0, patch() + patch(), 0, 0)]))
-    img[8] = fmb.CHIP_OPL2			# a v2 header's chip byte: a 4-op entry in an OPL2 bank
+    img = bytearray(wopl_fmb.build_fmb(0, wopl_fmb.CHIP_OPL3, [(False, 0, patch() + patch(), 0, 0)]))
+    img[8] = wopl_fmb.CHIP_OPL2			# a v2 header's chip byte: a 4-op entry in an OPL2 bank
     with pytest.raises(ValueError, match='FM_BANK_E_ENTRY'):
-        fmb_dump.load(bytes(img))
+        wopl_fmb.load_fmb(bytes(img))
     img[8] = 1					# dual OPL2: no such bank chip
     with pytest.raises(ValueError, match='FM_BANK_E_CHIP'):
-        fmb_dump.load(bytes(img))
+        wopl_fmb.load_fmb(bytes(img))
 
 
 def test_trailing_bytes_warned():
-    img = fmb.build_fmb(0, fmb.CHIP_OPL3, [(False, 0, patch(), 0, 0)]) + b'\0\0\0'
+    img = wopl_fmb.build_fmb(0, wopl_fmb.CHIP_OPL3, [(False, 0, patch(), 0, 0)]) + b'\0\0\0'
     lines = []
-    fmb_dump.dump('t.fmb', img, out=lines.append)
+    wopl_fmb.dump('t.fmb', img, out=lines.append)
     assert any('3 byte(s) after the last entry' in ln for ln in lines)
 
 
@@ -169,22 +168,22 @@ def test_filters():
     assert [ln.split()[1] for ln in lines if ln.startswith(('prog', 'drum'))] == ['30']
     lines = run(es, brief=True, drums={36})
     assert [ln.split()[1] for ln in lines if ln.startswith(('prog', 'drum'))] == ['36']
-    assert fmb_dump.parse_list('0-2,30', 0, 127) == {0, 1, 2, 30}
-    assert len(fmb_dump.parse_list('all', 35, 81)) == fmb.PERC_COUNT
+    assert wopl_fmb.parse_list('0-2,30', 0, 127) == {0, 1, 2, 30}
+    assert len(wopl_fmb.parse_list('all', 35, 81)) == wopl_fmb.PERC_COUNT
     with pytest.raises(ValueError):
-        fmb_dump.parse_list('120-130', 0, 127)
+        wopl_fmb.parse_list('120-130', 0, 127)
 
 
 def test_raw_shows_file_bytes_not_masked():
     r = patch(fbcnt=0x32)
-    lines = run([(False, 0, r, 0, 0)], chip=fmb.CHIP_OPL2, raw=True)
+    lines = run([(False, 0, r, 0, 0)], chip=wopl_fmb.CHIP_OPL2, raw=True)
     assert '  raw: ' + ' '.join(f'{b:02x}' for b in r) in lines
 
 
 def test_main_cli(tmp_path, capsys):
     p = tmp_path / 'b.fmb'
-    p.write_bytes(fmb.build_fmb(0, fmb.CHIP_OPL3, [(False, 0, patch(), 0, 0)]))
-    fmb_dump.main([str(p), '--brief'])
+    p.write_bytes(wopl_fmb.build_fmb(0, wopl_fmb.CHIP_OPL3, [(False, 0, patch(), 0, 0)]))
+    wopl_fmb.main(['dump', str(p), '--brief'])
     assert 'Acoustic Grand Piano' in capsys.readouterr().out
     with pytest.raises(SystemExit):
-        fmb_dump.main([str(p), '-p', '999'])
+        wopl_fmb.main(['dump', str(p), '-p', '999'])
