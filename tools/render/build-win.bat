@@ -48,11 +48,11 @@ rem likewise a chip count other than 1: fm_synth_t's layout differs
 if not "%FM_SYNTH_CHIPS%"=="1" set "OUT=%OUT%\chips%FM_SYNTH_CHIPS%"
 if not exist "%OUT%" mkdir "%OUT%"
 
-set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /DFM_SYNTH_CHIPS=%FM_SYNTH_CHIPS% /I..\fw\core\fmopl /I..\fw\core\fmplay /I..\fw\core\fmdro /I..\fw\core\fmmidi"
+set "CFLAGS=/nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /DFM_OPL3=%FM_OPL3% /DFM_SYNTH_CHIPS=%FM_SYNTH_CHIPS% /I..\..\fmopl /I..\..\fmplay /I..\..\fmdro /I..\..\fmmidi"
 
 for %%T in (%TOOLS%) do call :build %%T || exit /b 1
 
-echo build-win: built %TOOLS% in host\%OUT% (FM_OPL3=%FM_OPL3% FM_SYNTH_CHIPS=%FM_SYNTH_CHIPS%)
+echo build-win: built %TOOLS% in tools\render\%OUT% (FM_OPL3=%FM_OPL3% FM_SYNTH_CHIPS=%FM_SYNTH_CHIPS%)
 exit /b 0
 
 :check
@@ -65,7 +65,7 @@ exit /b 1
 
 :build
 echo build-win: %~1
-cl %CFLAGS% /Fo%OUT%\ /Fe%OUT%\%~1.exe %~1.c ..\fw\core\fmopl\*.c ..\fw\core\fmplay\*.c ..\fw\core\fmdro\*.c ..\fw\core\fmmidi\*.c
+cl %CFLAGS% /Fo%OUT%\ /Fe%OUT%\%~1.exe %~1.c ..\..\fmopl\*.c ..\..\fmplay\*.c ..\..\fmdro\*.c ..\..\fmmidi\*.c
 if errorlevel 1 goto build_fail
 exit /b 0
 :build_fail

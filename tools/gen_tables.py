@@ -21,7 +21,7 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OUT_C = ROOT / "fw" / "core" / "fmopl" / "fm_tables.c"
+OUT_C = ROOT / "fmopl" / "fm_tables.c"
 
 QUARTER = 256     # entries in the stored quarter-wave
 EXP_ONE = 2048    # linear full-scale amplitude (12 bits + sign)

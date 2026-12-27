@@ -1,0 +1,6 @@
+# All text is LF in the object store and the working tree.
+* text=auto eol=lf
+# cmd.exe mis-parses labels in LF batch files
+*.bat text eol=crlf
+*.fmb binary
+*.wopl binary
