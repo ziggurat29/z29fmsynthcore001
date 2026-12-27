@@ -12,6 +12,7 @@ MIDI file and DRO players, and the OPL wire protocol.
 | `fmdro/`   | DRO capture player |
 | `fmplay/`  | shared player plumbing and sample-rate conversion |
 | `oplport/` | OPL register protocol over serial or SysEx |
+| `banks/`   | General MIDI instrument banks, with their own licence |
 | `tools/`   | Python tools; `tools/render/` holds the host renderers |
 | `tests/`   | host tests |
 
