@@ -19,7 +19,7 @@ for the chip and -- for the file player only -- on `fmplay`.
 | `fm_smf.[ch]` | Standard MIDI File player: formats 0, 1 and 2, tempo changes, PPQ and SMPTE division, optional looping (CC111 / EMIDI CC116-117) |
 | `fm_bank.[ch]` | the `"FMBK"` bank file format: whole-image load, incremental load for a bank arriving in pieces, and the "which bank does this song want" path rule |
 | `fm_patch.h` | the 11-byte OPL 2-operator patch in SBI register order (`fm_patch_t`), and the built-in patch table's declaration (`fm_instr_t` itself is in `fm_synth.h`) |
-| `fm_patches.c` | 10 built-in test patches, hand-made for this project (no third-party data) |
+| `fm_patches.c` | 10 built-in test patches, hand-made (no third-party data) |
 | `fm_evsynth.[ch]` | the synth packaged as an `fm_ev_sink_t` for `fmplay`'s player: the one place in the tree where the player and the synth meet |
 
 ## Why `fm_patch.h` and `fm_patches.c` are here and not in `fmopl`
@@ -53,7 +53,7 @@ side of the boundary is what keeps it removed.
 - `fmopl`, for every file in the group.
 - `fmplay`, for **two files only**: `fm_smf.c` (byte sources and the event
   player) and `fm_evsynth.c` (the sink type). Measured: with only
-  `-I fw/core/fmmidi -I fw/core/fmopl`, `fm_synth.c`, `fm_bank.c`, `fm_midi.c`
+  `-I fmmidi -I fmopl`, `fm_synth.c`, `fm_bank.c`, `fm_midi.c`
   and `fm_patches.c` all compile, and `fm_smf.c` and `fm_evsynth.c` are the
   only two that fail (on `fm_src.h` and `fm_evplay.h`).
 - No `fmdro`. The two players do not know about each other.
@@ -62,7 +62,7 @@ side of the boundary is what keeps it removed.
 So a consumer that wants live MIDI and nothing else can take `fm_patches.c`,
 `fm_synth.c`, `fm_midi.c` and `fm_bank.c` on top of `fmopl`, and skip `fmplay`,
 `fm_smf` and `fm_evsynth` entirely. `fm_bank.c` is on the live side because a
-bank arrives over a port or a console command as much as from a file; drop it
+bank arrives over a wire as much as from a file; drop it
 too and the remaining three still link (measured). That subset is the gated
 probe `tests/modules/p_fmmidi.c`, built with no `fmplay` include path at all,
 so it stays true.
@@ -165,7 +165,7 @@ Rules that hold across the group:
   frames once `fm_synth_stereo()` is on (OPL3 builds).
 - **Bytes arrive through `fm_src_t`** for `fm_smf`: an in-memory image, or a
   `read(off, buf, n)` callback plus one `fm_win_t` per track.
-  `fw/core/vfs/vfs_src.c` is the adapter to copy. A source handed to
+  A source handed to
   `fm_smf_open_src()` must stay valid while the song plays.
 - **Timing is frames and remainders.** `fm_smf_t` carries the
   microsecond-per-tick and tick-to-frame remainders as 64-bit values, so tempo
@@ -174,16 +174,14 @@ Rules that hold across the group:
   from anywhere else.
 
 Reference integrations, all worth reading before inventing your own:
-`host/mid_render.c` (open a `.mid`, optionally load its bank, render to WAV),
-`host/render_patches.c` (the built-in patches, no file involved),
-`fw/app/synth_task.c` (live MIDI, the file player and a bank arriving over a
-port, all on one FreeRTOS task).
+`tools/render/mid_render.c` (open a `.mid`, optionally load its bank, render to WAV),
+`tools/render/render_patches.c` (the built-in patches, no file involved).
 
 ## Measured code size
 
 Host x86-64, gcc 13.3, `-Os`, per translation unit (`size`, text in bytes).
 Indicative of relative weight, not ARM truth; there is no `make` target for
-them -- `fw/core/README.md` gives the command.
+them -- `README.md` gives the command.
 
 | translation unit | `FM_OPL3=1` | `FM_OPL3=0` |
 | --- | --- | --- |
@@ -218,8 +216,8 @@ only half of one that is 4-op throughout (`FM_BANK_E_FULL`).
 ## Building it standalone
 
 ```sh
-gcc -Os -I fw/core/fmmidi -I fw/core/fmopl -I fw/core/fmplay \
-    -c fw/core/fmmidi/*.c
+gcc -Os -I fmmidi -I fmopl -I fmplay \
+    -c fmmidi/*.c
 ```
 
 `tests/modules/` holds **two** link probes for this group, because the group
@@ -234,5 +232,5 @@ has two consumers that should not pay for each other:
   and no `fmdro`. A song arrives as events already parsed out of the file, not
   as bytes off a cable, so the wire parser is not needed.
 
-`make -C host modules` builds both. They are link probes: built, never run, and
+`make -C tests modules` builds both. They are link probes: built, never run, and
 no coverage of behaviour -- `tests/test_synth.c` is that.

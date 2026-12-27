@@ -1,5 +1,5 @@
-"""Our own .fmb instrument banks (FMBK, fw/core/fmmidi/fm_bank.h) as bytes:
-the constants the firmware headers fix, the one reader and the one writer.
+"""Our own .fmb instrument banks (FMBK, fmmidi/fm_bank.h) as bytes:
+the constants the C headers fix, the one reader and the one writer.
 
     import fmb
     version, flags, chip, entries = fmb.parse_fmb(open('b.fmb', 'rb').read())
@@ -10,15 +10,14 @@ entry flags). The patch bytes are 11 in SBI order (fm_patch.h), or 22 for a
 4-op entry (operators 1-2 then 3-4); index is the GM program for a melodic
 entry and the GM drum note for a percussion one; the entry flags byte holds
 FM_INSTR_*. build_fmb takes a 5-tuple too, with the flags byte 0, which is
-what a bank learned from a capture has (tools/learn_bank.py).
+what a caller with no flags to set wants.
 
 build_fmb writes the fixed note byte as it is given. fm_bank.c masks bit 7 off
 on load, so a caller whose fixed note can run past 0x7F (a WOPL percussion key
 is a whole byte) masks it itself and says so -- see tools/wopl_fmb.py.
 
 This module knows nothing of patch contents beyond needs_opl3, and nothing of
-WOPL: tools/learn_bank.py learns banks and writes them, tools/wopl_fmb.py
-converts them to and from WOPL, and both go through here.
+WOPL: tools/wopl_fmb.py converts banks to and from WOPL, and goes through here.
 """
 import struct
 
@@ -43,7 +42,7 @@ PERC_COUNT = 47
 FM_BANK_MAX = 128 + PERC_COUNT		# instruments in a bank, at most (fm_bank.h)
 # the entry pool (FM_BANK_SLOTS_MAX, fm_synth.h), a 4-op instrument taking two
 # entries: the core's OPL3 default holds any bank; a build may set it to
-# FM_BANK_MAX instead (the RAM-short boards do), and an OPL2-only one has that
+# FM_BANK_MAX instead (a RAM-short one would), and an OPL2-only one has that
 FM_BANK_SLOTS_OPL3 = 2 * FM_BANK_MAX
 FM_BANK_SLOTS_SMALL = FM_BANK_MAX
 EXT = '.fmb'
@@ -51,17 +50,15 @@ DEFAULT_NAME = 'default.fmb'
 
 
 def song_paths(song):
-    """The two banks a song asks for, in the order the board tries them: its
+    """The two banks a song asks for, in the order a player tries them: its
     own beside it, then its folder's default.
 
-    The rule is fm_bank_song_path's (fw/core/fmmidi/fm_bank.c), so that this
-    agrees with the board's own player (fw/app/midi_cmds.c) and with
-    host/mid_render's --bank auto: only a .mid extension gives way, and any
+    The rule is fm_bank_song_path's (fmmidi/fm_bank.c), so that this
+    agrees with tools/render/mid_render's --bank auto: only a .mid extension gives way, and any
     other name keeps all of itself and just gains the suffix, so 'Song.midi'
     asks for 'Song.midi.fmb'. Separators are counted either way and the
-    original one is kept, since neither can occur inside a FAT name -- which
-    also lets the same table hold both languages to the same answers
-    (tests/test_synth.c test_bank_path, tests/test_midi_send.py).
+    original one is kept, since neither can occur inside a FAT name
+    (tests/test_synth.c test_bank_path).
 
     Pure string work: it says what to look for, not what is there."""
     d = max(song.rfind('/'), song.rfind('\\')) + 1

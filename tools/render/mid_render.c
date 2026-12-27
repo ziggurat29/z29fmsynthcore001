@@ -3,23 +3,21 @@
  *   mid_render IN.mid OUT.wav [-r|--rate HZ] [-l|--loops N] [-d|--drums MODE]
  *                            [-b|--bank auto|PATH] [-s|--stereo] [-D|--no-dc-block]
  *
- * Rate defaults to 32000 (the board's). Loops: extra passes from the loop
+ * Rate defaults to 32000. Loops: extra passes from the loop
  * point (CC111 / CC116) or the start. Drums: channel 10 through OPL rhythm
  * mode (default), with the bank's percussion, or as an ordinary channel. Bank:
- * an FMBK file (fm_bank.h; tools/learn_bank.py); its flags choose the drum
- * mode unless --drums is given. '--bank auto' picks the one the board's own
- * player would (fw/app/midi_cmds.c): the song's own <song>.fmb, else
- * default.fmb beside it, else the built-in patches. Writes 16-bit stereo
- * (CC10 pan, as the board plays it), or with --mono one channel with that
+ * an FMBK file (fm_bank.h); its flags choose the drum
+ * mode unless --drums is given. '--bank auto' picks the song's own
+ * <song>.fmb, else default.fmb beside it, else the built-in patches. Writes 16-bit stereo
+ * (CC10 pan), or with --mono one channel with that
  * panning folded to (L + R) / 2; an OPL2-only build (FM_OPL3=0) cannot pan
  * and is always mono. Renders up to 3 s
  * past the end (release tails), prints voice statistics (peak and clipped
- * cover both channels' samples). The output DC blocker is on, as on the
- * board; --no-dc-block renders without it (A/B).
+ * cover both channels' samples). The output DC blocker is on by default; --no-dc-block renders without it (A/B).
  *
  * The synth plays across FM_SYNTH_CHIPS OPL chips (fm_synth.h), fixed when it
- * is built: 1 as every board builds it, or e.g. 2 for a song too busy for one
- * chip (host/Makefile FM_SYNTH_CHIPS=, build-win.bat likewise). --help and the
+ * is built: 1 by default, or e.g. 2 for a song too busy for one
+ * chip (Makefile FM_SYNTH_CHIPS=, build-win.bat likewise). --help and the
  * closing line say which.
  *
  * Every option also has the one-letter spelling it has always had, and may now
@@ -52,14 +50,13 @@ static void usage(const char *me)
 	fprintf(stderr,
 		"usage: %s IN.mid [OUT.wav] [options]\n"
 		"  -o, --out FILE        write the WAV here, instead of as the second file name\n"
-		"  -r, --rate HZ         sample rate (default 32000, the board's)\n"
+		"  -r, --rate HZ         sample rate (default 32000)\n"
 		"  -l, --loops N         extra passes from the loop point (CC111 / CC116)\n"
 		"  -d, --drums MODE      rhythm (default), melodic, or none\n"
 		"  -b, --bank auto|PATH  auto: <song>.fmb, else default.fmb beside the song,\n"
-		"                        else built-in patches -- the chain the board's own\n"
-		"                        player follows. PATH: that bank, whatever lies\n"
-		"                        beside the song\n"
-		"  -s, --stereo          stereo (CC10 pan, as the board plays it; the\n"
+		"                        else built-in patches. PATH: that bank,\n"
+		"                        whatever lies beside the song\n"
+		"  -s, --stereo          stereo (CC10 pan; the\n"
 		"                        default). An OPL2-only build is always mono\n"
 		"      --mono            mono: one channel, panning folded (L + R) / 2\n"
 		"  -D, --no-dc-block     render without the output DC blocker (A/B)\n"
@@ -70,9 +67,8 @@ static void usage(const char *me)
 		me, (unsigned)FM_SYNTH_CHIPS, (unsigned)FM_VOICES, (unsigned)VOICES_4OP);
 }
 
-/* '--bank auto': the song's own bank, else its folder's, else none -- the chain
- * fw/app/midi_cmds.c song_bank() follows on the board, asking for the same
- * names (fm_bank_song_path) so the two cannot drift apart. 'how' is left
+/* '--bank auto': the song's own bank, else its folder's, else none, asking for the
+ * names fm_bank_song_path gives. 'how' is left
  * saying which one it was, for the line we print. */
 static const char *auto_bank(const char *song, char *buf, unsigned n, const char **how)
 {

@@ -1,8 +1,8 @@
 """Our OPL port's protocol, host side: frames, packets, and a client for them.
 
-The one Python implementation of the wire format (fw/core/oplport/opl_wire.h,
-fw/core/oplport/opl_link.h); dro_serial.py and console_test.py use it rather than
-keeping encoders of their own.
+The one Python implementation of the wire format (oplport/opl_wire.h,
+oplport/opl_link.h); dro_serial.py uses it rather than
+keeping an encoder of its own.
 
 Two things travel on the port, told apart by their first byte (bit 7 set
 marks the first byte of anything, and only that):
@@ -25,7 +25,7 @@ The bank lives in RAM: power off and the board is back to its built-in
 patches.
 
 The same packets go as MIDI SysEx on the board's USB-MIDI port, for a
-sender that has only MIDI (fw/core/oplport/opl_sysex.h): F0 7D 46 4D, the packet's
+sender that has only MIDI (oplport/opl_sysex.h): F0 7D 46 4D, the packet's
 symbols without its header, F7. 7D is MIDI's non-commercial ID; "FM" says the
 message is ours. Replies come back the same way on the MIDI input, so the
 board's MIDI must be two-way. --midi picks that instead of a serial port.
@@ -33,7 +33,7 @@ board's MIDI must be two-way. --midi picks that instead of a serial port.
 import struct
 import time
 
-# ---- the address space (fw/core/oplport/opl_wire.h) ----
+# ---- the address space (oplport/opl_wire.h) ----
 CMD_PAGE = 0x1800
 CMD_SILENCE = 0x1801		# trigger: cut every envelope, keep the registers
 CMD_RESET = 0x1802		# trigger: every register to zero, as a fresh chip
@@ -43,7 +43,7 @@ CMD_PARK = 0x1880		# trigger: give the port back to its console, still armed
 CMD_END = 0x1C00		# past the page: packet headers
 PKT_B0 = 0xF0
 
-# ---- packets (fw/core/oplport/opl_link.h) ----
+# ---- packets (oplport/opl_link.h) ----
 MAX_SYMS = 1023
 IDENTIFY, STATUS, DIAG, BEGIN, DATA, END, ABORT = 0x01, 0x02, 0x03, 0x10, 0x11, 0x12, 0x13
 REPLY = 0x80
@@ -207,7 +207,7 @@ class Link:
         return self.text(STATUS)
 
     def diag(self):
-        """memory, every stack and buffer at its high-water mark (sys/diag.h);
+        """memory, every stack and buffer at its high-water mark;
         an empty line from a build that has no report, E_TYPE from one older"""
         return self.text(DIAG)
 
@@ -233,8 +233,8 @@ class Link:
     def release(self, kind):
         """let the board go back to its built-in patches: a transfer begun and
         then aborted at once, which hands the sink's store back empty (the
-        BEGIN makes it let go, fw/app/bank_rx.c bank_begin, and the ABORT
-        leaves it that way, bank_abort). Same shape as a failed transfer, which
+        BEGIN makes it let go, and the ABORT
+        leaves it that way). Same shape as a failed transfer, which
         the board is built to survive.
 
         The declared length is 1 rather than 0 because opl_link.c's do_begin
@@ -255,7 +255,7 @@ class Link:
         return None
 
 
-# ---- the same packets as SysEx (fw/core/oplport/opl_sysex.h) ----
+# ---- the same packets as SysEx (oplport/opl_sysex.h) ----
 SYSEX_ID = bytes((0x7D, 0x46, 0x4D))
 
 

@@ -12,8 +12,8 @@
  * through a sink, and everything the decode remembers between calls lives in
  * a struct the caller owns. Whose port it is, how it came to be armed, how
  * long a part-built write may wait, and where the writes then go are all the
- * caller's. fw/app/opl_listen.h is this project's port, and the one to read
- * for how such a thing is driven.
+ * caller's; the README's "What is still not here" lists what such a port has
+ * to decide.
  *
  * On the wire there are two forms -- two raw bytes, or three framed ones --
  * and three protocols over them; opl_wire.c has the byte layouts. */
@@ -116,7 +116,7 @@ static inline bool opl_proto_has_cmds(opl_proto_t p)
  * armed for opl3duoboard declines it by name: the page is ours.
  *
  * The page belongs to the PORT, not to the chip: it is applied by whoever owns
- * the port (fw/app/opl_apply.c here) before anything reaches fm_opl_write,
+ * the port before anything reaches fm_opl_write,
  * because the chip core is meant to drop into other projects and knows nothing
  * of our protocol. The decoder below hands a command on like any other write;
  * only its address tells it apart. */
@@ -141,7 +141,7 @@ static inline bool opl_proto_has_cmds(opl_proto_t p)
  *
  * Which half an idea belongs in is settled by "would another board, built for
  * another purpose, want this in these same words?", not by how useful it is.
- * Both halves are dispatched by the port's owner (fw/app/opl_apply.c here),
+ * Both halves are dispatched by the port's owner,
  * which is the only place that can answer for the second; an address nobody
  * implements is ignored and counted like any other unknown, so a sender that
  * reaches for an application register costs nothing where there is none.
@@ -181,8 +181,7 @@ static inline bool opl_proto_has_cmds(opl_proto_t p)
 					 * console, still armed. The port's own
 					 * business, not the chip's, and the one
 					 * write that ends a feed where it stands
-					 * (opl_wire_feed below, and "Parking" in
-					 * fw/app/opl_listen.h). */
+					 * (opl_wire_feed below). */
 
 /* ---- the decoder ----
  *
@@ -227,8 +226,8 @@ typedef struct opl_wire {
  * write or part-received packet is dropped, and the link is reset.
  *
  * The two counts are deliberately NOT cleared here -- they are the session's
- * record, which a caller may want to keep across a re-arm (ours keeps them
- * across a parked port's 'resume'); opl_wire_zero does those. Which also
+ * record, which a caller may want to keep across a re-arm (as across a parked
+ * port's resume); opl_wire_zero does those. Which also
  * means a wire in automatic storage wants zeroing (or an opl_wire_zero)
  * before its first init, where one in static storage already is zero.
  *
@@ -250,7 +249,7 @@ void opl_wire_reset(opl_wire_t *w);
  * 'stale'. There is no clock in here on purpose -- how long a part write may
  * wait depends on the link, the sender and the caller's own timekeeping, so
  * the caller times the quiet and calls this once it has gone on too long
- * (fw/app/opl_listen.h's OPL_LISTEN_GUARD_MS is one such answer). Nothing in
+ * (250 ms is one such answer). Nothing in
  * hand: nothing lost, and nothing counted. */
 void opl_wire_gap(opl_wire_t *w);
 

@@ -1,10 +1,10 @@
-/* Host unit tests for the FM operator (build: make -C host test). */
+/* Host unit tests for the FM operator (build: make -C tests test). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include "fm_op.h"
 
-#define FS_Q8 9000000u	/* 35156.25 Hz: BluePill PWM rate, non-integer on purpose */
+#define FS_Q8 9000000u	/* 35156.25 Hz: a PWM output rate, non-integer on purpose */
 #define FS ((double)FS_Q8 / 256.0)
 
 static int g_fail;

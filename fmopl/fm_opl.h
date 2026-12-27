@@ -63,7 +63,7 @@ extern "C" {
 
 /* FM_OPT_REGS=1: per-sample loop built for fewer live registers (fm_tables.h,
  * op_out): bit-identical output, on by default (measured: about -6% average
- * cycles on the F103 and no flash cost); 0 keeps the plain layout for A/B. */
+ * cycles on a Cortex-M3 and no flash cost); 0 keeps the plain layout for A/B. */
 #ifndef FM_OPT_REGS
 #define FM_OPT_REGS 1
 #endif
@@ -73,7 +73,7 @@ extern "C" {
  * sub-block from the envelope level and interpolated across it, in place of
  * the per-sample log-domain add and exp lookup. Not bit-identical (the
  * rounding differs) but indistinguishable by ear, and about -7% cycles on
- * the F103 for no flash, so on by default; 0 keeps the log-domain path.
+ * a Cortex-M3 for no flash, so on by default; 0 keeps the log-domain path.
  * Needs FM_OPT_REGS=1. */
 #ifndef FM_OPT_LIN
 #define FM_OPT_LIN 1

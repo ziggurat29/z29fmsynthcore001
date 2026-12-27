@@ -97,15 +97,14 @@ Two things the caller should report rather than ignore:
   playing one as an OPL3 would be wrong rather than approximate. OPL3 captures
   always open, because many never touch the second bank at all.
 
-Reference integrations: `host/dro_render.c` (reads a file into a buffer, opens
-it, renders to WAV, plus 2 s of tail) and `fw/app/player.c` (the same on the
-board, with the image coming from storage).
+Reference integration: `tools/render/dro_render.c` (reads a file into a buffer, opens
+it, renders to WAV, plus 2 s of tail).
 
 ## Measured code size
 
 Host x86-64, gcc 13.3, `-Os` (`size`, text in bytes; data and bss are 0).
 Indicative of relative weight, not ARM truth; there is no `make` target for
-them -- `fw/core/README.md` gives the command.
+them -- `README.md` gives the command.
 
 | translation unit | `FM_OPL3=1` | `FM_OPL3=0` |
 | --- | --- | --- |
@@ -118,12 +117,12 @@ Plus the `fm_opl_t` underneath it, which dominates.
 ## Building it standalone
 
 ```sh
-gcc -Os -I fw/core/fmdro -I fw/core/fmplay -I fw/core/fmopl -c fw/core/fmdro/fm_dro.c
+gcc -Os -I fmdro -I fmplay -I fmopl -c fmdro/fm_dro.c
 ```
 
 `tests/modules/p_fmdro.c` is a link probe that compiles this group with only
 those three `-I` paths and links it with only `fmopl`, `fmplay` and `fm_dro.c`;
-`make -C host modules` builds it. If anything in this chain ever reaches into
+`make -C tests modules` builds it. If anything in this chain ever reaches into
 `fmmidi` again, that probe fails -- which is exactly the regression the +11833
 bytes above were. It is a link probe and is never run; `test_dro()` in
 `tests/test_synth.c` is the behavioural coverage.

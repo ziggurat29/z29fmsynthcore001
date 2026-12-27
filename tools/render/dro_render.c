@@ -3,19 +3,17 @@
  *   dro_render IN.dro OUT.wav [-r|--rate HZ] [-s|--stereo] [-D|--no-dc-block]
  *
  * rate defaults to 44100 (DOSBox's WAV capture rate, for side-by-side
- * comparison; the board runs at 32000). Writes 16-bit stereo (OPL3 panning,
- * as the board plays it), or with --mono one channel with that panning folded
+ * comparison). Writes 16-bit stereo (OPL3 panning,
+ * as a device plays it), or with --mono one channel with that panning folded
  * to (L + R) / 2 -- which is what DOSBox's own capture is, so --mono is the
- * form to compare against it (tools/dro_compare.py). An OPL2-only build
+ * form to compare against it. An OPL2-only build
  * (FM_OPL3=0) cannot pan and is always mono. Renders 2 s past the
- * end of the capture (release tails). The output DC blocker is on, as on the
- * board; --no-dc-block renders without it (A/B against the raw chip sum, or
+ * end of the capture (release tails). The output DC blocker is on by default; --no-dc-block renders without it (A/B against the raw chip sum, or
  * DOSBox).
  *
  * Every option also has the one-letter spelling it has always had, and may now
  * come before, after or between the file names (hostargs.h). A bare number
- * still works as a third file name for the rate, which is how
- * tools/ovs_audition.py's recipe asks for one.
+ * still works as a third file name for the rate.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,13 +34,13 @@ static void usage(const char *me)
 	fprintf(stderr,
 		"usage: %s IN.dro [OUT.wav] [options]\n"
 		"  -o, --out FILE     write the WAV here, instead of as the second file name\n"
-		"  -r, --rate HZ      sample rate (default 44100, DOSBox's capture rate;\n"
-		"                     the board runs at 32000). A bare number works too\n"
-		"  -s, --stereo       stereo (OPL3 panning, as the board plays it;\n"
+		"  -r, --rate HZ      sample rate (default 44100, DOSBox's capture rate).\n"
+		"                     A bare number works too\n"
+		"  -s, --stereo       stereo (OPL3 panning;\n"
 		"                     the default, and all an OPL2 capture can give is\n"
 		"                     L = R). An OPL2-only build is always mono\n"
 		"      --mono         mono: one channel, OPL3 panning folded (L + R) / 2.\n"
-		"                     Use it to compare against DOSBox (dro_compare.py)\n"
+		"                     Use it to compare against DOSBox\n"
 		"  -D, --no-dc-block  render without the output DC blocker (A/B)\n"
 		"  -h, --help         this\n"
 		"Options may come before, after or between the file names.\n", me);

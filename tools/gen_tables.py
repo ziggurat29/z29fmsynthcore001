@@ -11,7 +11,7 @@ OPL-flavoured (not bit-exact) log-domain sine:
 Adding attenuations == multiplying amplitudes, so envelope/volume scaling
 costs an add rather than a multiply.
 
-Output is committed (the firmware IDE has no Python).  Re-run after editing:
+Output is committed (so a build needs no Python).  Re-run after editing:
     python tools/gen_tables.py          # write
     python tools/gen_tables.py --check  # exit 1 if the committed file is stale
 """

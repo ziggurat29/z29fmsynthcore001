@@ -15,8 +15,8 @@ Only v2.0 is read, and only uncompressed and interleaved, which is what DOSBox
 and DOSBox-X write.
 
 This module knows nothing about what the writes mean: cutting a span out of a
-capture is tools/dro_split.py, streaming one at the board is
-tools/dro_serial.py, and both come through here.
+capture is the caller's business; streaming one at a board is
+tools/dro_serial.py, which comes through here.
 """
 import struct
 

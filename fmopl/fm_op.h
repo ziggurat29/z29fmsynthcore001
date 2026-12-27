@@ -24,8 +24,8 @@ typedef struct {
 } fm_op_t;
 
 /* Phase increment for frequency freq_hz_q8 at sample rate fs_hz_q8, both in
- * Q8 Hz (Hz * 256). The sample rate is a runtime value supplied by the board
- * (e.g. 32000 << 8 for the WM8960, 9000000 = 35156.25 Hz for 72 MHz / 2048
+ * Q8 Hz (Hz * 256). The sample rate is a runtime value supplied by the caller
+ * (e.g. 32000 << 8 for an audio codec, 9000000 = 35156.25 Hz for 72 MHz / 2048
  * PWM). Valid for freq < fs / 2. */
 uint32_t fm_phase_inc(uint32_t freq_hz_q8, uint32_t fs_hz_q8);
 

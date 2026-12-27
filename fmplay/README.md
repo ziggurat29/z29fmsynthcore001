@@ -88,9 +88,7 @@ src.len = file_size; src.mem = NULL; src.read = my_read;
 `len`. A non-zero return is reported to the player as a read error, which is
 treated as the data ending there. Because the source struct is the first thing
 a caller's own struct can embed, the callback can recover its context by
-casting the `fm_src_t *` back -- `fw/core/vfs/vfs_src.c` is the model to copy
-(about 40 lines: it maps the file in place where the storage can, and falls
-back to `vfs_pread()` where it cannot).
+casting the `fm_src_t *` back.
 
 The player:
 
@@ -121,16 +119,14 @@ counts their waits up to a target frame, at most `max` per call so a caller
 with a deadline can spread a long seek over several calls. Envelopes do not
 move during a skip; on landing, release tails are cut.
 
-Reference integrations: `host/dro_render.c` and `host/mid_render.c` (both go
-through the per-format wrappers `fm_dro_render()` / `fm_smf_render()`), and
-`fw/app/synth_task.c`, which drives `fm_evplay_render()` directly with a
-sink from `fm_evsynth_sink()`.
+Reference integrations: `tools/render/dro_render.c` and `tools/render/mid_render.c` (both go
+through the per-format wrappers `fm_dro_render()` / `fm_smf_render()`).
 
 ## Measured code size
 
 Host x86-64, gcc 13.3, `-Os`, per translation unit (`size`, text in bytes; data
 and bss are 0 for both units). Indicative of relative weight, not ARM truth;
-there is no `make` target for them -- `fw/core/README.md` gives the command.
+there is no `make` target for them -- `README.md` gives the command.
 
 | translation unit | `FM_OPL3=1` | `FM_OPL3=0` |
 | --- | --- | --- |
@@ -144,7 +140,7 @@ plus `FM_WIN_SIZE` bytes per window the caller keeps.
 ## Building it standalone
 
 ```sh
-gcc -Os -I fw/core/fmplay -I fw/core/fmopl -c fw/core/fmplay/*.c
+gcc -Os -I fmplay -I fmopl -c fmplay/*.c
 ```
 
 This group has **no link probe of its own** in `tests/modules/`, and that is
@@ -153,4 +149,4 @@ dependency it grew would show up in `p_fmdro.c` (which links `fmopl` + `fmplay`
 + `fm_dro.c` and nothing else) and in `p_fmsmf.c`. In particular, if the sink
 indirection above were ever short-circuited back to calling `fm_synth_*`,
 `p_fmdro` would stop linking -- which is the regression the sink exists to
-prevent. `make -C host modules` builds them all.
+prevent. `make -C tests modules` builds them all.

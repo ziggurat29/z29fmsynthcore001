@@ -398,7 +398,7 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
 /* FM_NOINLINE keeps a function out of line where that was measured to matter.
  * MSVC spells it differently and takes it in the same place; a compiler with
  * neither spelling still compiles, it just may inline where we asked it not
- * to, which costs flash rather than correctness. (host/build-win.bat builds
+ * to, which costs flash rather than correctness. (tools/render/build-win.bat builds
  * this file with MSVC, so an unguarded __attribute__ here stops the native
  * Windows build dead -- it did, between 542fa13 and the guard going in.) */
 #if defined(__GNUC__)
@@ -425,7 +425,7 @@ bool fm_opl_sounding(const fm_opl_t *o, unsigned c)
  * silent. Once per sub-block and end point, not per sample. */
 /* Out of line on purpose: it runs once per sub-block, and inlined it was
  * copied into every op_pass instance and unswitched loop copy (~1 KB flash on
- * the F103, MEASURED). */
+ * a Cortex-M3, MEASURED). */
 static FM_NOINLINE uint32_t lin_gain(uint32_t a)
 {
 	return a >= FM_ATTEN_SILENT ? 0u : (uint32_t)(g_fm_exp[a & 0xFFu] >> (a >> 8)) << 6;

@@ -1,4 +1,4 @@
-/* Module-isolation probe: fw/core/fmopl on its own.
+/* Module-isolation probe: fmopl on its own.
  *
  * A LINK probe, not a test. It proves one thing -- that the group compiles
  * and links with nothing but its own directory on the include path and its
@@ -9,7 +9,7 @@
  * The property under guard: fmopl is the bottom of the stack, the OPL2/OPL3
  * chip at its register interface, and it depends on no other group. A
  * consumer who wants a chip to write registers to and nothing else gets
- * exactly that. See `make -C host modules` for why the gate exists at all.
+ * exactly that. See `make -C tests modules` for why the gate exists at all.
  */
 #include "fm_opl.h"
 

@@ -1,5 +1,5 @@
 """WOPL banks (OPL3BankEditor / libADLMIDI) and our own .fmb banks (FMBK,
-fw/core/fmmidi/fm_bank.h), both ways, plus a lint of what the board will
+fmmidi/fm_bank.h), both ways, plus a lint of what the board will
 honour.
 
     python tools/wopl_fmb.py to-fmb IN.wopl OUT.fmb [--chip=opl2|opl3]
@@ -46,14 +46,13 @@ to-wopl goes the other way: a 1-melodic-bank, 1-percussion-bank WOPL v3 file,
 programs and drum notes the .fmb leaves out marked blank. In rhythm mode (the
 .fmb's melodic-drums flag clear) each percussion instrument is marked with the
 rhythm drum its GM note plays, by the same note-to-drum table the firmware
-uses (s_perc_map in fw/core/fmmidi/fm_synth.c, mirrored below).
+uses (s_perc_map in fmmidi/fm_synth.c, mirrored below).
 
 check is a census: the shapes and the features a bank uses, as 'key: value'
 lines, then the warnings for what the board will not honour.
 
 The .fmb image itself -- the header, the entry layout, the fm_bank.h constants
--- is tools/fmb.py's, shared with tools/learn_bank.py (which writes its learned
-banks through the same build_fmb, and its .wopl twin through to_wopl here).
+-- is tools/fmb.py's, shared with any other writer of banks.
 This module is the WOPL side of the two, and the CLI.
 """
 import argparse
@@ -66,14 +65,14 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import wopl					# noqa: E402
 # the .fmb side of all this lives in fmb.py (fm_bank.h: the constants, the one
-# reader, the one writer), shared with tools/learn_bank.py
+# reader, the one writer)
 from fmb import (build_fmb, needs_opl3, parse_fmb,		# noqa: E402,F401
                  CHIP_OPL2, CHIP_OPL3, FM_BANK_MAX, FM_BANK_SLOTS_OPL3, FM_BANK_SLOTS_SMALL,
                  FM_INSTR_4OP, FM_INSTR_CARRIER_LEVEL,
                  FM_P_FBCNT, F_MELODIC_DRUMS, PAN_BITS, PATCH_BYTES, PERC_COUNT, PERC_FIRST)
 
 # GM percussion notes 35..81 -> the WOPL rhythm-mode drum type, mirroring
-# s_perc_map in fw/core/fmmidi/fm_synth.c one for one (its FM_DRUM_BD / SD /
+# s_perc_map in fmmidi/fm_synth.c one for one (its FM_DRUM_BD / SD /
 # TOM / TC / HH are WOPL's RM_BASS_DRUM / SNARE / TOM_TOM / CYMBAL / HI_HAT,
 # the same order as the chip's 0xBD bits; its NO_DRUM is RM_NONE). The tom
 # pitches the C table carries are the .fmb entry's fixed note instead.
@@ -444,8 +443,8 @@ def check_lines(path, bank):
     if n['fmb_pool_entries'] > FM_BANK_SLOTS_SMALL:
         warn.append(f'{n["fmb_pool_entries"]} entry pool slot(s) needed (a 4-op entry takes two): '
                     f'it loads on its own where FM_BANK_SLOTS_MAX is {FM_BANK_SLOTS_OPL3} (the OPL3 '
-                    f'default: the F411, the host renderer), but a build with {FM_BANK_SLOTS_SMALL} '
-                    '(the F401, the F103, any OPL2-only one) fails with FM_BANK_E_FULL')
+                    f'default), but a build with {FM_BANK_SLOTS_SMALL} (any OPL2-only one is) '
+                    'fails with FM_BANK_E_FULL')
     out.append(f'warnings: {len(warn)}')
     out += [f'warning: {w}' for w in warn]
 

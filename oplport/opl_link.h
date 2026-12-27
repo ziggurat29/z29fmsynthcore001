@@ -17,7 +17,7 @@
  * Requests (host to device):
  *	IDENTIFY, STATUS	no payload; answered with one line of text
  *	DIAG	no payload; one line of text: memory, every stack and buffer
- *		at its high-water mark (sys/diag.h), for tuning their sizes
+ *		at its high-water mark, for tuning their sizes
  *	BEGIN	u8 kind, u32 LE length	open a transfer of that many bytes
  *	DATA	1+ bytes		the next part of it (no reply)
  *	END	u16 LE CRC-16 (pkt7.h) over every DATA byte, in order
@@ -35,7 +35,7 @@
  * transfer cut short, the CRC anything else.
  *
  * A link is one port's conversation: the packet in hand, the transfer it has
- * open, its counts. The OPL port has one (fw/app/opl_listen.h's), USB-MIDI SysEx
+ * open, its counts. The OPL port has one (its owner's), USB-MIDI SysEx
  * another (opl_sysex.h), the same packets wrapped differently. Each link runs
  * on the task that feeds it and on that alone; a sink that must hand off to
  * another task does so itself.
@@ -60,9 +60,9 @@ extern "C" {
 
 /* OPLPORT_LINK=0 compiles opl_link.c to nothing, for a build with no OPL port
  * at all; the declarations stay, as opl_wire.h's do. The switch is this
- * group's own on purpose -- the firmware drives it from its APP_OPL_LISTEN
- * (fw/Makefile), and a project dropping this directory in has no such knob
- * and needs none to get a working port. */
+ * group's own on purpose -- an integrator may drive it from a build knob of
+ * its own, but a project dropping this directory in needs none to get a
+ * working port. */
 #ifndef OPLPORT_LINK
 #define OPLPORT_LINK 1
 #endif

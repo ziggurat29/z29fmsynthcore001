@@ -1,4 +1,4 @@
-/* Host coverage render for the OPL core's wave paths (build: make -C host waves).
+/* Host coverage render for the OPL core's wave paths (build: make -C tests waves).
  *
  *   test_opl_waves OUT.raw
  *

@@ -1,4 +1,4 @@
-/* Host unit tests for the envelope and the polyphonic synth (make -C host test). */
+/* Host unit tests for the envelope and the polyphonic synth (make -C tests test). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1877,7 +1877,7 @@ static void test_dro(void)
  * OPL2-only build (FM_OPL3=0) has no panning, so fm_opl_stereo() is a no-op
  * there and the width stays 1 even after stereo was asked for. A caller that
  * instead trusts its own "I asked for -s" flag reads past what was rendered:
- * host/dro_render.c and host/mid_render.c did exactly that and wrote the
+ * tools/render/dro_render.c and tools/render/mid_render.c did exactly that and wrote the
  * uninitialised tail of their block buffer into the WAV as audio. The
  * equivalent check in test_opl3_stereo() is behind #if FM_OPL3 and so could
  * never catch it; this one runs in both builds. */
@@ -2475,9 +2475,8 @@ static void test_out_stage(void)
 
 /* ---- which bank a song asks for ----
  *
- * One rule for the board's player (fw/app/midi_cmds.c) and the host renderer
- * (host/mid_render.c), so this table is the specification rather than a
- * description; tests/test_midi_send.py holds the Python copy to the same cases.
+ * The one rule a player and the host renderer (tools/render/mid_render.c)
+ * share, so this table is the specification rather than a description.
  */
 static void test_bank_path(void)
 {

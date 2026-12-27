@@ -1,4 +1,4 @@
-/* Built-in test patches, hand-made for this project (no third-party data).
+/* Built-in test patches, hand-made (no third-party data).
  * Byte order: see fm_patch.h (SBI order). */
 #include "fm_patch.h"
 

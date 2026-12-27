@@ -2,7 +2,7 @@
  *
  *   render_wav OUT.wav [freq_hz=440] [seconds=1] [atten=0]
  *
- * Rendered at 32 kHz (the WM8960 rate).
+ * Rendered at 32 kHz.
  */
 #include <stdio.h>
 #include <stdlib.h>

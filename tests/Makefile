@@ -9,14 +9,12 @@ FMMIDI  := ../fmmidi
 FM_DIRS := $(FMOPL) $(FMPLAY) $(FMDRO) $(FMMIDI)
 BUILD   := build
 CC      ?= gcc
-# the host harness builds the synth core with OPL3 in, like the BlackPill;
-# FM_OPL3=0 checks the OPL2-only build -- a development clamp, not any board's:
-# fw/Makefile and fw/boards/bluepill_f103/board.mk both default FM_OPL3 ?= 1
+# OPL3 is built in by default; FM_OPL3=0 checks the OPL2-only build
 FM_OPL3 ?= 1
-# FM_OPT_REGS=1: the synth loop's register-pressure layout (fw/Makefile); the
+# FM_OPT_REGS=1: the synth loop's register-pressure layout; the
 # renders must not change. Use another BUILD= per value (no rebuild on a flag).
 FM_OPT_REGS ?= 1
-# FM_OPT_LIN=1: linear sine x interpolated gain amplitude path (fw/Makefile);
+# FM_OPT_LIN=1: linear sine x interpolated gain amplitude path;
 # NOT bit-identical (rounding differs). Use another BUILD= per value.
 FM_OPT_LIN ?= 1
 # the flags without any -I: the module-isolation gate below needs to hand each
@@ -80,7 +78,7 @@ $(BUILD)/test_opl_waves: test_opl_waves.c $(FM_SRC) $(FM_HDR) | $(BUILD)
 # These are LINK probes. They are built, not run: nothing in them asserts
 # anything about behaviour, and a PASS line below is not coverage of any kind.
 MODDIR  := modules
-# -Wshadow as fw/Makefile builds the firmware; the probes stay warning-clean
+# -Wshadow on top; the probes stay warning-clean
 MOD_FLAGS := $(CFLAGS_NOINC) -Wshadow
 MOD_OPL  := $(FMOPL)/fm_tables.c $(FMOPL)/fm_op.c $(FMOPL)/fm_env.c $(FMOPL)/fm_opl.c
 MOD_PLAY := $(FMPLAY)/fm_src.c $(FMPLAY)/fm_evplay.c
@@ -91,10 +89,7 @@ MOD_SMF  := $(FMMIDI)/fm_patches.c $(FMMIDI)/fm_synth.c $(FMMIDI)/fm_evsynth.c $
 # oplport takes no -D at all, and that is the point of the exercise: every
 # OPLPORT_* switch defaults to "in" in the group's own headers, so a project
 # that drops the directory in gets a working port -- both halves of it, and an
-# identity reply for a full OPL3 build -- without being told anything. The
-# firmware drives those same switches from its APP_* knobs (fw/Makefile); if
-# that ever became the only way to get a usable default, this line would have
-# to grow a -D again and the gate would say so.
+# identity reply for a full OPL3 build -- without being told anything.
 MOD_PORT := $(OPLPORT)/opl_wire.c $(OPLPORT)/opl_link.c $(OPLPORT)/opl_sysex.c $(OPLPORT)/pkt7.c
 MOD_SRC  := $(wildcard $(MODDIR)/*.c)
 
@@ -127,10 +122,10 @@ modules: $(MOD_SRC) | $(BUILD)
 #
 # These are host x86-64 figures and nothing more. ARM Thumb-2 code is a
 # different size, so read them as the relative weight of one unit against
-# another, never as firmware sizes; only the `const` tables in
+# another, never as target sizes; only the `const` tables in
 # fmopl/fm_tables.c are the same bytes on any target.
 #
-# -Os, not the harness's -O2, because that is the shape the firmware is built
+# -Os, not the harness's -O2, because that is the shape embedded code is usually built
 # in and at -O2 all of this is noticeably larger. No -Werror either: a size
 # measurement that refuses to report because another optimisation level
 # warned somewhere is a pointless failure mode -- a warning is printed and
@@ -143,7 +138,7 @@ modules: $(MOD_SRC) | $(BUILD)
 MODSIZE_DIR   := $(BUILD)/modsize
 MODSIZE_FLAGS := -std=c11 -Os -Wall -Wextra -DFM_OPL3=$(FM_OPL3) -DFM_OPT_REGS=$(FM_OPT_REGS) -DFM_OPT_LIN=$(FM_OPT_LIN)
 # the FM groups are measured with the harness's include paths; oplport is
-# measured the way the gate above links it -- its own group plus core/stream,
+# measured the way the gate above links it -- its own group,
 # and no -D, which is every part of the port compiled in (that is what the
 # OPLPORT_* defaults are; set one to 0 and its unit is 32 bytes of text and
 # the figure says nothing about the port)

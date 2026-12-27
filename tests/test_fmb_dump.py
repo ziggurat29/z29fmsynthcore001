@@ -75,13 +75,13 @@ def test_four_op_algorithm_and_carriers(cnt1, cnt2, name, want):
     assert roles(blk) == want
 
 
-def test_pool_counts_four_op_twice_and_board_fit():
+def test_pool_counts_four_op_twice_and_pool_fit():
     four = patch() + patch()
     es = [(False, i, four, 0, 0) for i in range(88)]		# 176 pool entries
     head = run(es, brief=True)
-    assert head[3] == '  pool: 176 entries -- fits on the F411 (350), REFUSED on the F401 / F103 (175)'
+    assert head[3] == '  pool: 176 entries -- fits a 350-entry pool, REFUSED by a 175-entry pool'
     head = run(es[:87] + [(False, 87, patch(), 0, 0)], brief=True)	# 175
-    assert 'fits on the F401 / F103 (175)' in head[3]
+    assert 'fits a 175-entry pool' in head[3]
 
 
 def test_repeat_same_size_reuses_other_size_allocates():

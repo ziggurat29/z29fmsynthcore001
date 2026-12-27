@@ -12,7 +12,7 @@
  * decoder (opl_link.c) and one sender's chunking serve both.
  *
  * Replies come back the same way, F0 7D 46 4D, the reply body, F7, on the
- * USB-MIDI port's device-to-host direction (APP_MIDI_IN). A reply nobody
+ * USB-MIDI port's device-to-host direction. A reply nobody
  * reads waits in this module's buffer until it can go; a reply due while
  * one waits is dropped. Nothing here ever waits for the PC.
  *
@@ -53,8 +53,7 @@ extern "C" {
 
 /* OPLPORT_SYSEX=0 compiles opl_sysex.c to nothing, as OPLPORT_LINK=0 does
  * opl_link.c: this half needs a two-way USB-MIDI port to be worth anything,
- * and a build without one leaves it out (the firmware's APP_SYSEX drives it,
- * fw/Makefile).
+ * and a build without one leaves it out.
  *
  * The other two are not switches at all but the two build facts the Identity
  * Reply above has to state, and they have no behaviour behind them. They are
@@ -64,7 +63,7 @@ extern "C" {
 #ifndef OPLPORT_SYSEX
 #define OPLPORT_SYSEX 1
 #endif
-/* 1: a device build (a bare OPL board, fw/device), 0: a full one */
+/* 1: a device build (a bare OPL board), 0: a full one */
 #ifndef OPLPORT_DEVICE
 #define OPLPORT_DEVICE 0
 #endif

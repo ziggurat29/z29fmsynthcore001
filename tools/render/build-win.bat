@@ -1,9 +1,8 @@
 @echo off
 rem Native Windows (MSVC) build of the FM-core-only host tools:
 rem   render_wav render_patches dro_render mid_render
-rem Needs Visual Studio (C++ x64 tools) but no Docker. The Docker/gcc path
-rem (host/Makefile) remains the canonical one and runs the full test suite;
-rem this is a convenience build. Output is bit-identical to the gcc build
+rem Needs Visual Studio (C++ x64 tools). The gcc build is the Makefile here;
+rem the tests are in ..\..\tests. Output is bit-identical to the gcc build
 rem (verified by SHA-256 on DRO and MIDI renders).
 rem
 rem   build-win.bat                 build all four -> build\win\*.exe
@@ -13,7 +12,7 @@ rem                                   into build\win\opl2only\ instead
 rem   set "FM_SYNTH_CHIPS=2" & build-win.bat mid_render
 rem                                 MIDI synth across two OPL chips (36 voices
 rem                                   on OPL3), into build\win\chips2\ instead
-rem FM_OPL3 defaults to 1 and FM_SYNTH_CHIPS to 1, like host/Makefile.
+rem FM_OPL3 defaults to 1 and FM_SYNTH_CHIPS to 1, like the Makefile.
 setlocal
 cd /d "%~dp0"
 

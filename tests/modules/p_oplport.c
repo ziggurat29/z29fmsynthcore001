@@ -1,19 +1,18 @@
-/* Module-isolation probe: fw/core/oplport over core/stream's packing alone.
+/* Module-isolation probe: oplport alone.
  *
  * A LINK probe, not a test (see p_fmopl.c): it decodes one frame to prove the
  * entry points are reachable and proves nothing whatever about the protocol.
- * tests/test_opl_listen.c exercises that.
  *
  * The property under guard: a whole OPL port -- the register wire format, and
  * the packets, replies and transfers that answer on the same wire -- is
  * framing and bookkeeping over a byte pipe, and knows the device only through
  * the callbacks its owner hands it. So it needs pkt7's 8-to-7 packing and
  * nothing else: no FM group, no synth, no chip, and no RTOS (which is why
- * these files are not in fw/app -- a host test, or a tool on the other end of
+ * these files hold no application code -- a host test, or a tool on the other end of
  * the wire, or another firmware entirely, can take this directory and talk
  * the same protocol). Nor any -D: every OPLPORT_* switch defaults to in, so
  * this link is also the check that the group arrives usable as it stands.
- * See `make -C host modules` for why the gate exists at all.
+ * See `make -C tests modules` for why the gate exists at all.
  */
 #include "opl_sysex.h"
 #include "opl_wire.h"

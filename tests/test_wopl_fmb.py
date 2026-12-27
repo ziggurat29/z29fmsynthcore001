@@ -189,8 +189,8 @@ def test_perc_rhythm_mirrors_fm_synth_c():
 # ------------------------------------------------------- the .fmb image: fmb.py
 
 def test_wopl_fmb_re_exports_fmb_it_does_not_copy_it():
-    """the .fmb layout and the fm_bank.h constants live in fmb.py alone, shared
-    with tools/learn_bank.py; wopl_fmb.py names the same objects, never its own
+    """the .fmb layout and the fm_bank.h constants live in fmb.py alone;
+    wopl_fmb.py names the same objects, never its own
     copy (a copy is how the two writers would drift apart)"""
     for name in ("parse_fmb", "build_fmb", "needs_opl3", "CHIP_OPL2", "CHIP_OPL3",
                  "F_MELODIC_DRUMS", "FM_INSTR_CARRIER_LEVEL", "FM_INSTR_4OP", "FM_P_FBCNT",
@@ -200,7 +200,7 @@ def test_wopl_fmb_re_exports_fmb_it_does_not_copy_it():
 
 
 def test_build_fmb_takes_an_entry_without_a_flags_byte():
-    """learn_bank.py's entries are 5-tuples (nothing it learns sets FM_INSTR_*);
+    """a writer with no flags to set passes 5-tuples (nothing sets FM_INSTR_*);
     the flags byte defaults to 0 rather than every caller padding its tuples"""
     r = bytes([0x21, 0x31, 0x10, 0x04, 0xF2, 0xF3, 0x24, 0x25, 0, 0, 0x06])
     short = fmb.build_fmb(0, fmb.CHIP_OPL2, [(False, 5, r, -12, 0), (True, 36, r, 0, 36)])
@@ -212,7 +212,7 @@ def test_build_fmb_takes_an_entry_without_a_flags_byte():
 def test_build_fmb_writes_the_fixed_note_byte_as_given():
     """fm_bank.c masks bit 7 off on load, and to-fmb masks a WOPL percussion
     key itself (it counts what it masked); build_fmb must not mask behind a
-    caller's back, or learn_bank.py's bytes would change under it"""
+    caller's back, or that caller's bytes would change under it"""
     r = bytes(11)
     assert fmb.parse_fmb(fmb.build_fmb(0, fmb.CHIP_OPL2, [(True, 36, r, 0, 0x95)]))[3][0][4] == 0x95
     b = wopl.parse(raw_bank({(True, 0, 36): raw_instr(perckey=0x95, ops=OPS, fb1=0x06)}))

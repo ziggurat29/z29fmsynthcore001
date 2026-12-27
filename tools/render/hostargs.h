@@ -1,7 +1,6 @@
 /* The command-line handling the host renderers share, so that an option
  * spelled one way in one of them is spelled the same way in the others, and
- * the same way again in the Python tools that drive them (tools/render_game.py,
- * tools/midi_send.py).
+ * the same way again in the Python tools.
  *
  * Every option has a long spelling and most have a one-letter one; both work,
  * and options may come before, after or between the file names. The renderers

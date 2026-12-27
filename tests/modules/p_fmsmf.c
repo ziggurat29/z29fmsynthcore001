@@ -1,4 +1,4 @@
-/* Module-isolation probe: fw/core/fmmidi's file player over fmplay and fmopl.
+/* Module-isolation probe: fmmidi's file player over fmplay and fmopl.
  *
  * A LINK probe, not a test (see p_fmopl.c): it plays nothing and checks
  * nothing. tests/test_synth.c's test_smf_* are the real coverage.
@@ -8,7 +8,7 @@
  * formats share fmplay and must not learn about each other -- and so is the
  * wire MIDI parser, since a song arrives as events already parsed from the
  * file, not as bytes off a cable. A build that plays .mid files off a drive
- * pays for neither. See `make -C host modules` for why this is gated.
+ * pays for neither. See `make -C tests modules` for why this is gated.
  */
 #include "fm_smf.h"
 

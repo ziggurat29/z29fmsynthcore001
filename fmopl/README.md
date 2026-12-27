@@ -9,7 +9,7 @@ behaviour was checked against the YM3812 manual and Nuked-OPL3 (used as a
 reference only -- no code taken).
 
 This is the bottom of the stack. It knows nothing about MIDI, nothing about
-files, nothing about instruments. Everything else in `fw/core` that makes sound
+files, nothing about instruments. Everything else in this tree that makes sound
 makes it through this.
 
 ## Files
@@ -26,7 +26,7 @@ hand. `tests/test_tables.py` runs `tools/gen_tables.py --check` and fails if the
 committed file is stale.
 
 `fm_op.[ch]` is the smallest thing here that makes a tone, and that is what it
-is for: `host/render_wav.c` and `tests/test_fmop.c` drive a single operator
+is for: `tools/render/render_wav.c` and `tests/test_fmop.c` drive a single operator
 through it, which is the cheapest way to see whether the fixed-point phase and
 attenuation maths are right before any of the chip's register decoding is
 involved.
@@ -46,8 +46,8 @@ overridable from the build:
 | --- | --- | --- |
 | `FM_OPL3` | 1 | second register bank (`0x100`-`0x1FF`), 18 channels, waveforms 4-7, 4-operator pairs, panning, stereo output. `0` is bit-for-bit the OPL2-only core |
 | `FM_DC_BLOCK` | 1 | compile in the output DC blocker (still off at run time until `fm_opl_dc_block()` switches it on). `0` leaves it out of the image |
-| `FM_OPT_REGS` | 1 | the per-sample loop's low-register-pressure table layout. Bit-identical output; about -6% cycles measured on the F103, no flash cost |
-| `FM_OPT_LIN` | 1 | linear amplitude path (linear sine times an interpolated gain) in place of the log-domain add and exp lookup. **Not** bit-identical -- the rounding differs -- but about -7% cycles on the F103. Requires `FM_OPT_REGS=1` |
+| `FM_OPT_REGS` | 1 | the per-sample loop's low-register-pressure table layout. Bit-identical output; about -6% cycles measured on a Cortex-M3, no flash cost |
+| `FM_OPT_LIN` | 1 | linear amplitude path (linear sine times an interpolated gain) in place of the log-domain add and exp lookup. **Not** bit-identical -- the rounding differs -- but about -7% cycles on a Cortex-M3. Requires `FM_OPT_REGS=1` |
 | `FM_BLOCK_MAX` | 128 | largest block `fm_opl_render()` accepts; it also sizes two `int32_t` scratch arrays inside `fm_opl_t` |
 | `FM_EG_SUB` | 8 | samples between envelope updates (interpolated across the sub-block) |
 | `FM_MIX_SHIFT` | 2 | mix headroom: one full-level channel lands at -12 dBFS |
@@ -62,8 +62,8 @@ change which tables are generated; change them and regenerate `fm_tables.c`.
    init hook, nothing registered anywhere. Put it in static storage or on a
    task's stack as you like.
 2. `fm_opl_init(&o, fs_q8)` with the sample rate in Q8 Hz (`Hz * 256`, so
-   `32000u << 8`, or `9000000` for the F103's 35156.25 Hz PWM rate). Sample
-   rate is a run-time value the board supplies; nothing here assumes one.
+   `32000u << 8`, or `9000000` for a 35156.25 Hz PWM output rate). Sample
+   rate is a run-time value the caller supplies; nothing here assumes one.
 3. Write registers with `fm_opl_write(&o, reg, val)`. The address is 9 bits:
    `0x000`-`0x0FF` is the first bank, `0x100`-`0x1FF` the second. An address
    this build has no bank for is ignored rather than refused.
@@ -82,16 +82,16 @@ whether a channel is still audible, `fm_opl_silence()` and
 `fm_opl_cut_released()` cut envelopes, `fm_opl_freq_to_fnum()` converts a Q8 Hz
 frequency into a block and F-number.
 
-Reference integration: `host/render_wav.c` (a single operator through
+Reference integration: `tools/render/render_wav.c` (a single operator through
 `fm_op.h`, about 50 lines, the shortest thing in the tree that makes a WAV).
-For the whole chip under a player, read `host/dro_render.c`.
+For the whole chip under a player, read `tools/render/dro_render.c`.
 
 ## Measured code size
 
 Host x86-64, gcc 13.3, `-Os`, `-DFM_OPT_REGS=1 -DFM_OPT_LIN=1`, per
 translation unit (`size`, text in bytes; data and bss are 0 for every unit
 here). These are indicative of relative weight, not ARM truth; there is no
-`make` target for them -- `fw/core/README.md` gives the command.
+`make` target for them -- `README.md` gives the command.
 
 | translation unit | `FM_OPL3=1` | `FM_OPL3=0` |
 | --- | --- | --- |
@@ -116,11 +116,11 @@ scratch arrays (two of them, plus two more for OPL3 panning). Lowering
 One `-I` path, four `.c` files, nothing else:
 
 ```sh
-gcc -Os -I fw/core/fmopl -c fw/core/fmopl/*.c
+gcc -Os -I fmopl -c fmopl/*.c
 ```
 
 `tests/modules/p_fmopl.c` is a link probe that does exactly this and links the
-result on its own; `make -C host modules` builds it. It is a link probe, not a
+result on its own; `make -C tests modules` builds it. It is a link probe, not a
 test -- it is built and never run -- and what it guards is the "depends on
 exactly this" list above. Behaviour is covered by `tests/test_fmop.c`,
 `tests/test_opl_waves.c` and `tests/test_synth.c`.

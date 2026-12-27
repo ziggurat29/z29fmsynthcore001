@@ -1,4 +1,4 @@
-/* Module-isolation probe: fw/core/fmdro over fmplay and fmopl.
+/* Module-isolation probe: fmdro over fmplay and fmopl.
  *
  * A LINK probe, not a test (see p_fmopl.c): it says nothing about whether a
  * DRO capture plays correctly, only that this much of the tree builds and

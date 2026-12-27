@@ -1,12 +1,12 @@
-"""Dump an .fmb instrument bank (FMBK, fw/core/fmmidi/fm_bank.h) as text.
+"""Dump an .fmb instrument bank (FMBK, fmmidi/fm_bank.h) as text.
 
     python tools/fmb_dump.py BANK.fmb [--brief] [--raw]
                              [-p|--program LIST] [-d|--drum LIST]
 
 The header first: version, chip, the melodic-drums flag (what channel 10
 plays), the entry counts, and the pool entries the bank takes as the loader
-counts them (a 4-op instrument takes two) against the pools the boards build
-(FM_BANK_SLOTS_MAX: 350 on the F411, 175 on the F401 / F103). Then every
+counts them (a 4-op instrument takes two) against the two usual pool sizes
+(FM_BANK_SLOTS_MAX: 350, the OPL3 default, and 175). Then every
 instrument with each operator's fields decoded, then the warnings: what the
 loader or the synth will mask, ignore or refuse.
 
@@ -26,7 +26,7 @@ fm_bank.c put_entry), an OPL2 bank's pan bits and waveforms 4-7 as the loader
 masks them, the 4-op algorithm and its carriers as fm_opl.c plays them, and
 in a rhythm-mode bank each drum note's rhythm drum and the operators it uses
 (fm_synth.c drum_patch). The file is read through tools/fmb.py, the same
-reader tools/wopl_fmb.py and tools/learn_bank.py use.
+reader tools/wopl_fmb.py uses.
 """
 import argparse
 import os
@@ -40,8 +40,8 @@ import wopl_fmb
 FMB_KIND_LEN = {False: fmb.FMB_ENTRY, True: fmb.FMB_ENTRY4}
 # fm_synth.h FM_INSTR_*
 FLAG_NAMES = ((fmb.FM_INSTR_CARRIER_LEVEL, 'carrier-level'), (fmb.FM_INSTR_4OP, '4op(ignored)'))
-# the boards' pools (fw/boards/*/board.mk FM_BANK_SLOTS_MAX)
-BOARD_POOLS = (('F411', fmb.FM_BANK_SLOTS_OPL3), ('F401 / F103', fmb.FM_BANK_SLOTS_SMALL))
+# the usual FM_BANK_SLOTS_MAX values
+POOL_SIZES = (fmb.FM_BANK_SLOTS_OPL3, fmb.FM_BANK_SLOTS_SMALL)
 
 # 0x20 bits 3:0 -> frequency multiplier (OPL2/OPL3 data sheet)
 MULT = ('0.5', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '10', '12', '12', '15', '15')
@@ -296,8 +296,8 @@ def dump(path, data, brief=False, raw=False, progs=None, drums=None, out=print):
                             if flags & fmb.F_MELODIC_DRUMS else
                             'OPL rhythm mode (percussion entries are rhythm-mode drum patches)'))
     out(f'  {nmel} programs, {nperc} drum notes; {n4} 4-op, {len(live) - n4} 2-op')
-    fits = ', '.join(f'{"fits" if used <= cap else "REFUSED"} on the {b} ({cap})'
-                     for b, cap in BOARD_POOLS)
+    fits = ', '.join(f'{"fits" if used <= cap else "REFUSED by"} a {cap}-entry pool'
+                     for cap in POOL_SIZES)
     out(f'  pool: {used} entries -- {fits}')
     if opl3:
         out('  an OPL2-only build (FM_OPL3=0) refuses it: it is an OPL3 bank')

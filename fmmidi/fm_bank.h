@@ -1,7 +1,7 @@
 /* Instrument bank files ("FMBK", portable).
  *
  * A small binary format for fm_bank_t contents, so banks load at run time
- * (host tools, the board's file store) instead of being compiled in:
+ * (host tools, a device's file store) instead of being compiled in:
  *
  *   header v1  8 bytes: "FMBK", u8 version (1), u8 flags, u16 LE entry count
  *   header v2 12 bytes: the same with version 2, then u8 chip (FM_BANK_CHIP_*)
@@ -156,10 +156,8 @@ void fm_bank_apply(const fm_bank_store_t *st, fm_synth_t *s);
  * -- and a name with no directory in it yields a bare name.
  *
  * Returns the length it wants, the NUL not counted; writes nothing at all if
- * that is n or more, so a caller checks the return before using out. One rule
- * for fw/app/midi_cmds.c and host/mid_render.c (tools/midi_send.py and
- * tools/render_game.py keep their own copy of it, held to the same table by
- * tests/test_synth.c and tests/test_midi_send.py). */
+ * that is n or more, so a caller checks the return before using out. The cases
+ * are held by test_bank_path in tests/test_synth.c. */
 unsigned fm_bank_song_path(const char *song, unsigned which, char *out, unsigned n);
 
 #ifdef __cplusplus
