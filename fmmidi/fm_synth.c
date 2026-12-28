@@ -540,9 +540,10 @@ static unsigned pick_voice(fm_synth_t *s, unsigned chan, unsigned note, bool fou
 	 * kind of voice: retrigger it, cutting its release as a game driver
 	 * re-keying its channel does */
 	for (i = 0; i < FM_VOICES; i++)
-		if (melodic(s, i) && vsounding(s, i) && s->v[i].chan == chan &&
-				(s->ch[chan].mono || s->v[i].note == note) && (s->v[i].patch34 != NULL) == four &&
-				(best == FM_VOICES || (int32_t)(s->v[i].age - s->v[best].age) > 0))
+		if (s->v[i].chan == chan && (s->ch[chan].mono || s->v[i].note == note) &&
+				(s->v[i].patch34 != NULL) == four &&
+				(best == FM_VOICES || (int32_t)(s->v[i].age - s->v[best].age) > 0) &&
+				melodic(s, i) && vsounding(s, i))
 			best = i;
 	if (best != FM_VOICES)
 		return best;
@@ -577,12 +578,17 @@ static unsigned pick_voice(fm_synth_t *s, unsigned chan, unsigned note, bool fou
 			bc = c;
 			bk = k;
 			bage = s->v[o].age;
+			if (!bc && !bk)
+				break;
 		}
 	}
 	if (best == FM_VOICES)
 		return best;	/* (cannot happen: channel 0 is always usable) */
-	if (bc)
+	if (bc) {
 		s->steals++;
+		if (bc > 1u)
+			s->steals_keyed++;	/* cost 1 is a release tail; above it the note was held */
+	}
 #if FM_OPL3
 	if (pair_on(s, best) != four) {
 		unsigned lo = owner(s, best), b = (unsigned)pair_bit(best);
@@ -664,7 +670,7 @@ void fm_synth_note_off(fm_synth_t *s, unsigned chan, unsigned note)
 		return;
 	for (unsigned i = 0; i < FM_VOICES; i++) {
 		fm_voice_t *v = &s->v[i];
-		if (!melodic(s, i) || !v->keyed || v->sustained || v->chan != chan || v->note != note)
+		if (!v->keyed || v->sustained || v->chan != chan || v->note != note || !melodic(s, i))
 			continue;
 		if (s->ch[chan].sustain)
 			v->sustained = true;
@@ -678,7 +684,7 @@ void fm_synth_note_off(fm_synth_t *s, unsigned chan, unsigned note)
 /* voice i is sounding for MIDI channel chan (a melodic voice of its own) */
 static bool chan_voice(const fm_synth_t *s, unsigned i, unsigned chan)
 {
-	return melodic(s, i) && s->v[i].chan == chan && vsounding(s, i);
+	return s->v[i].chan == chan && melodic(s, i) && vsounding(s, i);
 }
 
 static void chan_retune(fm_synth_t *s, unsigned chan)
@@ -716,7 +722,7 @@ static void chan_repan(fm_synth_t *s, unsigned chan)
 static void chan_release(fm_synth_t *s, unsigned chan, bool pedal_only)
 {
 	for (unsigned i = 0; i < FM_VOICES; i++)
-		if (melodic(s, i) && s->v[i].keyed && s->v[i].chan == chan && (!pedal_only || s->v[i].sustained))
+		if (s->v[i].keyed && s->v[i].chan == chan && (!pedal_only || s->v[i].sustained) && melodic(s, i))
 			key_off(s, i);
 }
 
@@ -826,7 +832,7 @@ void fm_synth_cc(fm_synth_t *s, unsigned chan, unsigned cc, unsigned val)
 	case 124:
 	case 125:	/* all notes off (also omni changes); the pedal still holds */
 		for (unsigned i = 0; i < FM_VOICES; i++)
-			if (melodic(s, i) && s->v[i].keyed && !s->v[i].sustained && s->v[i].chan == chan) {
+			if (s->v[i].keyed && !s->v[i].sustained && s->v[i].chan == chan && melodic(s, i)) {
 				if (ch->sustain)
 					s->v[i].sustained = true;
 				else

@@ -164,6 +164,7 @@ typedef struct {
 	uint32_t lfo, lfo_inc;	/* vibrato phase, per sample */
 	int16_t vib_q8;		/* vibrato now at full depth, Q8 semitones */
 	uint16_t steals;
+	uint16_t steals_keyed;	/* of those, voices still keyed (a held note cut, not a release tail) */
 	uint8_t nvoices;	/* FM_VOICES, or 3 fewer in rhythm mode (chip 0's channels 6-8 drum) */
 	uint8_t drums;		/* FM_DRUMS_* */
 	uint8_t drum_tl[FM_DRUMS];	/* rhythm mode: each drum's TL byte before velocity */
