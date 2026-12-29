@@ -47,11 +47,13 @@ static const uint8_t s_att[128] = {
 	 3,  3,  3,  2,  2,  2,  2,  2,  1,  1,  1,  1,  1,  0,  0,  0,
 };
 
+#if FM_BUILTIN_PATCHES
 /* no bank: built-in patch (g_fm_patches index) per GM family (program / 8) */
 static const uint8_t s_family[16] = {
 	1, 5, 2, 7, 6, 4, 4, 3,		/* piano, chrom. perc, organ, guitar, bass, strings, ensemble, brass */
 	9, 8, 9, 4, 4, 7, 5, 0,		/* reed, pipe, lead, pad, synth fx, ethnic, percussive, sound fx */
 };
+#endif
 
 /* GM percussion notes 35..81 -> rhythm-mode drum, and a tom pitch (MIDI note, 0 = keep) */
 #define NO_DRUM 0xFFu
@@ -154,6 +156,12 @@ static void wr(fm_synth_t *s, unsigned reg, unsigned val)
 static void vwr(fm_synth_t *s, unsigned i, unsigned reg, unsigned val)
 {
 	fm_opl_write(chip(s, vchip(i)), (uint16_t)reg, (uint8_t)val);
+}
+
+/* the same, only stored: the group's last write must be a vwr (fm_opl_latch) */
+static void vlatch(fm_synth_t *s, unsigned i, unsigned reg, unsigned val)
+{
+	fm_opl_latch(chip(s, vchip(i)), (uint16_t)reg, (uint8_t)val);
 }
 
 static uint8_t vreg(const fm_synth_t *s, unsigned i, unsigned reg)
@@ -281,6 +289,11 @@ void fm_synth_bank(fm_synth_t *s, const fm_bank_t *bank)
 	s->bank = bank;
 }
 
+void fm_synth_fallback(fm_synth_t *s, const fm_bank_t *bank)
+{
+	s->fallback = bank;
+}
+
 void fm_synth_unbank(fm_synth_t *s)
 {
 	fm_synth_silence(s);
@@ -387,8 +400,13 @@ static const fm_patch_t *chan_patch(const fm_synth_t *s, unsigned chan, unsigned
 			return NULL;
 	} else if (ch->patch) {
 		return ch->patch;
-	} else if (!(ins = fm_bank_instr(s->bank, false, ch->program))) {
+	} else if (!(ins = fm_bank_instr(s->bank, false, ch->program))
+			&& !(ins = fm_bank_instr(s->fallback, false, ch->program))) {
+#if FM_BUILTIN_PATCHES
 		return &g_fm_patches[s_family[ch->program >> 3]].p;
+#else
+		return NULL;
+#endif
 	} else {
 		*transpose = ins->transpose;
 		*fixed = ins->fixed;
@@ -457,12 +475,12 @@ static void write_patch(fm_synth_t *s, unsigned c, unsigned chan, const uint8_t 
 	for (unsigned j = 0; j < (r34 ? 4u : 2u); j++) {
 		const uint8_t *rj = j < 2u ? r : r34;
 		unsigned cj = j < 2u ? c : c + 3u, k = j & 1u;
-		vwr(s, c, op_reg(0x20, cj, k), rj[FM_P_MCHAR + k]);
-		vwr(s, c, op_reg(0x60, cj, k), rj[FM_P_MARDR + k]);
-		vwr(s, c, op_reg(0x80, cj, k), rj[FM_P_MSLRR + k]);
-		vwr(s, c, op_reg(0xE0, cj, k), rj[FM_P_MWAVE + k]);
+		vlatch(s, c, op_reg(0x20, cj, k), rj[FM_P_MCHAR + k]);
+		vlatch(s, c, op_reg(0x60, cj, k), rj[FM_P_MARDR + k]);
+		vlatch(s, c, op_reg(0x80, cj, k), rj[FM_P_MSLRR + k]);
+		vlatch(s, c, op_reg(0xE0, cj, k), rj[FM_P_MWAVE + k]);
 	}
-	write_tls(s, c, r, r34, att, flags);
+	write_tls(s, c, r, r34, att, flags);	/* written, not latched: each operator takes it all up here */
 	write_c0(s, c, chan, r, r34);
 }
 
@@ -477,7 +495,7 @@ static void voice_pitch(fm_synth_t *s, unsigned i, bool key)
 	if (ch->mod)
 		p += (int32_t)s->vib_q8 * ch->mod / 127;
 	fm_opl_freq_to_fnum(fm_pitch_freq_q8(p), &block, &fnum);
-	vwr(s, i, ch_reg(0xA0, i), fnum & 0xFFu);
+	vlatch(s, i, ch_reg(0xA0, i), fnum & 0xFFu);
 	vwr(s, i, ch_reg(0xB0, i), (key ? 0x20u : 0u) | (block << 2) | (fnum >> 8));
 }
 

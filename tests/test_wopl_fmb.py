@@ -488,3 +488,21 @@ def test_cli_end_to_end(tmp_path, capsys):
     assert wopl_fmb.read_wopl(back).melodic_meta[0].text == "mine"
     with pytest.raises(SystemExit):
         wopl_fmb.main(["to-fmb", str(dst), str(back)])		# an .fmb is not a WOPL bank
+
+
+def test_bank_c():
+    """to-c: every entry where the loader would put it, and 4-op refused"""
+    banks = ROOT / "banks"
+    data = (banks / "fatman-2op.fmb").read_bytes()
+    text = wopl_fmb.bank_c(data, "g_x", "fatman-2op.fmb")
+    live = wopl_fmb.load_fmb(data).live
+    mel, perc = text.split("s_perc[FM_PERC_COUNT]")
+    for part, is_perc, first in ((mel, False, 0), (perc, True, wopl_fmb.PERC_FIRST)):
+        rows = re.findall(r"\[(\d+)\] = \{ \{ \{ (.*?) \} \}, (-?\d+), (\d+), (\d+) \},", part)
+        got = {int(i) + first: (bytes(int(x, 16) for x in r.split(", ")), int(tr), int(fx), int(fl))
+               for i, r, tr, fx, fl in rows}
+        assert got == {i: (e.patch, e.transpose, e.fixed, e.flags)
+                       for (p, i), e in live.items() if p == is_perc}
+    assert "const fm_bank_t g_x = " in text and "FM_DRUMS_MELODIC" in text
+    with pytest.raises(ValueError, match="4-op"):
+        wopl_fmb.bank_c((banks / "fatman-4op.fmb").read_bytes(), "g_x", "x")

@@ -33,9 +33,18 @@ typedef struct {
 	fm_patch_t p;
 } fm_patch_named_t;
 
+/* 1: the built-in test patches are in, and play whatever no bank has. 0 leaves
+ * them out (about 250 bytes): then a program no bank has is silent, so it is
+ * for a build that always has a whole bank. Set it for the whole build. */
+#ifndef FM_BUILTIN_PATCHES
+#define FM_BUILTIN_PATCHES 1
+#endif
+
+#if FM_BUILTIN_PATCHES
 /* built-in test bank (fm_patches.c) */
 extern const fm_patch_named_t g_fm_patches[];
 extern const unsigned g_fm_npatches;
+#endif
 
 #ifdef __cplusplus
 }

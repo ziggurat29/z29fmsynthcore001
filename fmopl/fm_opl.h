@@ -172,6 +172,17 @@ void fm_opl_init(fm_opl_t *o, uint32_t fs_q8);
  * An address this build has no bank for is ignored. */
 void fm_opl_write(fm_opl_t *o, uint16_t reg, uint8_t val);
 
+/* Store a register without acting on it, for a caller writing several of one
+ * operator's registers (0x20-0x80, 0xE0), or a channel's 0xA0 before its 0xB0:
+ * each fm_opl_write of one recalculates the whole operator, or both of the
+ * channel's. The last of the group must go through fm_opl_write, which picks
+ * the others up, before anything renders. */
+static inline void fm_opl_latch(fm_opl_t *o, uint16_t reg, uint8_t val)
+{
+	if (reg < FM_OPL_REGS)
+		o->reg[reg] = val;
+}
+
 static inline uint8_t fm_opl_reg(const fm_opl_t *o, uint16_t reg)
 {
 	return reg < FM_OPL_REGS ? o->reg[reg] : 0u;

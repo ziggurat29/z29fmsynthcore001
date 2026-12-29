@@ -112,7 +112,8 @@ typedef struct {
  * sparse (mel_ix / perc_ix set: 0 = not in the bank, else 1 + the entry's
  * index in pool; fm_bank.h loads them so, for a few KB less RAM). Entries
  * with an all-zero patch are not in the bank either: a missing program plays
- * the built-in patch for its GM family, a missing drum note borrows the
+ * the fallback bank's (fm_synth_fallback), else the built-in patch for its GM
+ * family (else nothing, FM_BUILTIN_PATCHES=0), a missing drum note borrows the
  * bank's drum of the same type (bass drum 36, snare 38, tom 45 at the note's
  * pitch, cymbal 49, hi-hat 42), else stays silent. */
 typedef struct fm_bank {	/* tagged: synth.h forward-declares it */
@@ -160,6 +161,7 @@ typedef struct {
 	fm_voice_t v[FM_VOICES];
 	fm_midi_chan_t ch[FM_CHANNELS];
 	const fm_bank_t *bank;
+	const fm_bank_t *fallback;	/* programs bank lacks (fm_synth_fallback) */
 	uint32_t age;
 	uint32_t lfo, lfo_inc;	/* vibrato phase, per sample */
 	int16_t vib_q8;		/* vibrato now at full depth, Q8 semitones */
@@ -176,6 +178,11 @@ void fm_synth_init(fm_synth_t *s, uint32_t fs_q8);
 
 /* instrument bank (NULL = built-in patches by GM family); applies from the next note */
 void fm_synth_bank(fm_synth_t *s, const fm_bank_t *bank);
+/* A bank for the GM programs the one above lacks (or all of them, with none),
+ * ahead of the built-in patches; NULL (the default) = none. Melodic programs
+ * only: missing drum notes borrow within their own bank. fm_synth_unbank keeps
+ * it, so it must stay valid: a const table, say. */
+void fm_synth_fallback(fm_synth_t *s, const fm_bank_t *bank);
 /* Let go of the bank entirely, so its memory may be rewritten: every voice cut
  * now (fm_synth_silence), the bank detached, and every patch a voice still
  * pointed into it forgotten -- a sounding voice keeps reading its patch (a

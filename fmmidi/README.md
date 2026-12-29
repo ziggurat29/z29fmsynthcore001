@@ -72,6 +72,7 @@ Build-time configuration:
 | macro | default | effect |
 | --- | --- | --- |
 | `FM_SMF_MAX_TRACKS` | 16 | tracks `fm_smf.c` will merge. It costs a `fm_smf_trk_t` **and** an `FM_WIN_SIZE` window each, so this is the main lever on `fm_smf_t`'s size. A file with more tracks is refused (`FM_SMF_E_TRACKS`) rather than truncated |
+| `FM_BUILTIN_PATCHES` | 1 | the ten test patches of `fm_patches.c`, which play any program no bank has. 0 leaves them out, and `fm_patches.c` need not be linked; such a program is then silent, so give the synth a whole bank (`fm_synth_bank`, or `fm_synth_fallback` for what a loaded one lacks). Set it for the whole build |
 | `FM_MOD_DEPTH_Q8` | 128 | vibrato depth at CC1 = 127, in Q8 semitones (so +/- 0.5 semitone) |
 | `FM_MOD_RATE_HZ_Q8` | 1408 | vibrato rate in Q8 Hz (5.5 Hz) |
 
@@ -197,8 +198,8 @@ Every other unit has zero data and zero bss; `fm_patches.c`'s 240 bytes of
 data are the built-in patch table, and are the figure to watch if you are
 checking whether a build is dragging this group in by accident.
 
-RAM, host figures: `fm_synth_t` 5456 bytes with OPL3 (3024 without), of which
-the embedded `fm_opl_t` is most; with `FM_SYNTH_CHIPS=2`, 10872 (6000): a
+RAM, host figures: `fm_synth_t` 5464 bytes with OPL3 (3032 without), of which
+the embedded `fm_opl_t` is most; with `FM_SYNTH_CHIPS=2`, 10880 (6008): a
 second `fm_opl_t`, its voices, and a block buffer to sum it from; `fm_smf_t` 2848 bytes, dominated by
 `FM_SMF_MAX_TRACKS` windows; `fm_bank_store_t` 400 bytes with OPL3 (224
 without) plus a caller-sized pool of 14-byte `fm_instr_t` entries, up to

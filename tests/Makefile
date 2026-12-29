@@ -111,6 +111,8 @@ modules: $(MOD_SRC) | $(BUILD)
 	probe fmopl   -I$(FMOPL) $(MODDIR)/p_fmopl.c $(MOD_OPL); \
 	probe fmdro   -I$(FMOPL) -I$(FMPLAY) -I$(FMDRO) $(MODDIR)/p_fmdro.c $(MOD_OPL) $(MOD_PLAY) $(MOD_DRO); \
 	probe fmmidi  -I$(FMOPL) -I$(FMMIDI) $(MODDIR)/p_fmmidi.c $(MOD_OPL) $(MOD_GM); \
+	probe fmmidi_nopatches -DFM_BUILTIN_PATCHES=0 -I$(FMOPL) -I$(FMMIDI) $(MODDIR)/p_fmmidi.c $(MOD_OPL) \
+		$(filter-out %/fm_patches.c,$(MOD_GM)); \
 	probe fmsmf   -I$(FMOPL) -I$(FMPLAY) -I$(FMMIDI) $(MODDIR)/p_fmsmf.c $(MOD_OPL) $(MOD_PLAY) $(MOD_SMF); \
 	probe oplport -I$(OPLPORT) $(MODDIR)/p_oplport.c $(MOD_PORT); \
 	exit $$fail

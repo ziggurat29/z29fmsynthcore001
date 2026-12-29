@@ -2,6 +2,7 @@
  * Byte order: see fm_patch.h (SBI order). */
 #include "fm_patch.h"
 
+#if FM_BUILTIN_PATCHES
 /*                 mchar ccha mktl cktl mad  cad  msr  csr  mw   cw   fbc */
 const fm_patch_named_t g_fm_patches[] = {
 	{ "sine",    { { 0x21, 0x21, 0x3F, 0x00, 0xF0, 0xF0, 0x0F, 0x0F, 0x00, 0x00, 0x00 } } },
@@ -16,3 +17,4 @@ const fm_patch_named_t g_fm_patches[] = {
 	{ "lead",    { { 0x22, 0x21, 0x18, 0x00, 0xF1, 0xF1, 0x07, 0x07, 0x02, 0x01, 0x0E } } },
 };
 const unsigned g_fm_npatches = sizeof(g_fm_patches) / sizeof(g_fm_patches[0]);
+#endif

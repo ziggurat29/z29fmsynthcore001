@@ -1136,6 +1136,23 @@ static void test_bank(void)
 	fm_synth_midi(&g_s, 0x91, 60, 100);
 	CHECK(g_s.v[last_voice()].patch == &g_fm_patches[1].p && g_s.v[last_voice()].key == 60,
 			"missing program -> family patch");
+	{	/* a fallback bank comes before the family patch, and after the bank */
+		static const fm_instr_t fb[128] = {
+			[0] = { { { 0x21, 0x21, 0x3F, 0x00, 0xF0, 0xF0, 0x0F, 0x0F, 0x00, 0x00, 0x00 } }, 12, 0, 0 },
+			[33] = { { { 0x21, 0x21, 0x3F, 0x00, 0xF0, 0xF0, 0x0F, 0x0F, 0x00, 0x00, 0x00 } }, 0, 0, 0 },
+		};
+		static const fm_bank_t fbb = { .mel = fb };
+
+		fm_synth_fallback(&g_s, &fbb);
+		fm_synth_midi(&g_s, 0x91, 60, 100);
+		CHECK(g_s.v[last_voice()].patch == &fb[0].p && g_s.v[last_voice()].key == 72, "missing program -> fallback");
+		fm_synth_midi(&g_s, 0x90, 40, 100);
+		CHECK(g_s.v[last_voice()].patch == &b33->p, "the bank's own program before the fallback's");
+		fm_synth_midi(&g_s, 0xC1, 1, 0);
+		fm_synth_midi(&g_s, 0x91, 60, 100);
+		CHECK(g_s.v[last_voice()].patch == &g_fm_patches[1].p, "in neither bank -> family patch");
+		fm_synth_fallback(&g_s, NULL);
+	}
 	fm_synth_midi(&g_s, 0x99, 38, 100);
 	CHECK(g_s.v[last_voice()].patch == &d38->p && g_s.v[last_voice()].key == 50, "drum 38: key %u",
 			g_s.v[last_voice()].key);

@@ -17,7 +17,12 @@ voices much sooner than with the 2-op bank.
 ## Using a bank
 
 Neither is built into the core. Load one with `fm_bank_load()` from wherever
-your project keeps it: a file, or a copy linked into the program. The host
+your project keeps it: a file, or a copy linked into the program. A 2-op bank
+can also be built in as a const table, which needs no loader and no RAM:
+
+    python tools/wopl_fmb.py to-c banks/fatman-2op.fmb my_bank.c --symbol g_my_bank
+
+The host
 renderer takes one on its command line:
 
     mid_render song.mid song.wav -b banks/fatman-4op.fmb
